@@ -1,6 +1,6 @@
 import * as T from 'three'
 
-// Shared static scenery for Alpine Relay, Neon District and Red Canyon.
+// Shared static scenery for the outdoor arenas.
 // Geometry and collision are authored together. All CPU/GPU tiers get the
 // same walls, spawn points, shortcuts and objective positions.
 export function world(scene,low,options){
@@ -25,7 +25,7 @@ export function world(scene,low,options){
   depthWrite:false,side:T.BackSide,
   uniforms:{topColor:{value:new T.Color(sky)},edge:{value:new T.Color(horizon)},lightColor:{value:key.color},sunDir:{value:sunDir}},
   vertexShader:`varying vec3 v;void main(){v=position;gl_Position=(projectionMatrix*vec4(mat3(viewMatrix)*position,1.)).xyww;}`,
-  fragmentShader:`varying vec3 v;uniform vec3 topColor,edge,lightColor,sunDir;
+  fragmentShader:options.skyShader||`varying vec3 v;uniform vec3 topColor,edge,lightColor,sunDir;
    void main(){
     vec3 n=normalize(v);
     float h=max(n.y,0.);

@@ -204,12 +204,15 @@ function makeLeg({team}, s) {
   return finish()
 }
 
+// A rendering pose only. Cooking does not change the equipped weapon slot.
+const GRENADE_POSE=8
 function makeArms({team, trim, lamp, bright}, slot=0) {
   const {box, link, finish} = part(0, AIM, 0)
   for (const s of signs) {
     const shoulder = [s*.437,1.32,-.02]
     const elbow = s < 0 ? [-.441,1.003,-.179] : [.425,1.075,-.289]
-    const hand = slot===7 ? (s<0 ? [-.44,1.063,-.515] : [.284,1.192,-.612])
+    const hand = slot===GRENADE_POSE ? (s<0 ? [-.31,1.18,-.56] : [.476,1.32,-.416])
+      : slot===7 ? (s<0 ? [-.44,1.063,-.515] : [.284,1.192,-.612])
       : slot>=4 ? [s*.084,1.17,-.56+s*.035]
       : s < 0 ? [-.15,1.126,-.449] : [-.042,1.174,-.734]
     link(shoulder, elbow, .24,.243, navy,.022,.09)
@@ -227,6 +230,11 @@ function makeArms({team, trim, lamp, bright}, slot=0) {
     for (const y of [-.05,0,.05]) box(hand[0]+s*.054, hand[1]+y, hand[2]-.033, .105,.041,.134, graphite,.009)
   }
 
+  if(slot===GRENADE_POSE){
+    pulseBlocks(box,.47,1.52,-.432)
+    box(.532,1.405,-.528,.096,.116,.108,rubber,.018)
+    return finish()
+  }
   if(slot===7){
     // Broad, luminous stepped edge so the shape reads from across the map.
     box(.284,1.192,-.612,.098,.37,.09,carbon,.02)
@@ -284,16 +292,18 @@ function makeArms({team, trim, lamp, bright}, slot=0) {
   return finish()
 }
 
-// Shared by the airborne pulse cubes. The bright stripe remains legible
-// even when the cube rolls into shadow.
+// Use the same silhouette in a player's hand and in flight.
+function pulseBlocks(box,x,y,z){
+  box(x,y,z,.273,.286,.273,carbon,.058)
+  box(x,y,z,.283,.046,.283,0xffed92,.016)
+  for(const s of signs){
+    box(x,y+s*.073,z,.294,.068,.294,0xff5d19,.031)
+    box(x,y+s*.144,z,.15,.025,.15,glint,.012)
+  }
+}
 export function pulseGeometry(){
   const {box,finish}=part()
-  box(0,0,0,.273,.286,.273,carbon,.058)
-  box(0,0,0,.283,.046,.283,0xffed92,.016)
-  for(const s of signs){
-    box(0,s*.073,0,.294,.068,.294,0xff5d19,.031)
-    box(0,s*.144,0,.15,.025,.15,glint,.012)
-  }
+  pulseBlocks(box,0,0,0)
   return finish()
 }
 
@@ -332,7 +342,8 @@ export function makeOperative(team, variant = 0) {
   let slot=0, cut=0
   let clock = variant*1.771, step = variant*2.235, move = 0, kick = 0, flash = 0, hurt = 0, air = 0
   function update(dt, speed = 0, aimPitch = 0, actor) {
-    const next=actor?.human&&actor.kitSlot>=3&&actor.kitSlot<=7?actor.kitSlot:0
+    const next=actor?.human&&actor.cooking?GRENADE_POSE:
+      actor?.human&&actor.kitSlot>=3&&actor.kitSlot<=7?actor.kitSlot:0
     if(next!==slot){
       slot=next
       arms.geometry=kit.arms[slot]??=makeArms(color,slot)
@@ -396,7 +407,7 @@ export function makeOperative(team, variant = 0) {
       torso.rotation.y+=.21*swing-.16*wind
       arms.position.z-=.16*swing
     }
-    fx.visible = flash > 0 && slot!==7
+    fx.visible = flash > 0 && slot!==7 && slot!==GRENADE_POSE
     if (fx.visible) {
       fx.scale.setScalar(.52+flash*9)
       fx.rotation.z += .45

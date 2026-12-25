@@ -1,6 +1,6 @@
 # BLOCKLINE project status
 
-**Baseline** — desktop v1.11.1 for Windows and Linux x64. The game is playable offline and in player-hosted 5v5 sessions. The latest gameplay change lets Windows players combine Alt and Space during a match. Mobile development has ended.
+**Baseline** — desktop v1.11.1 for Windows and Linux x64. The game is playable offline and in player-hosted sessions of up to 5v5. Mobile development has ended.
 
 [Build instructions](README.md) · [Engineering workflow](AGENTS.md) · [Player instructions](work/Host-Readme.txt)
 
@@ -9,13 +9,14 @@
 | Area | Current behavior |
 | --- | --- |
 | Modes | Team Deathmatch runs to 35 eliminations or four minutes. Hardpoint runs to 100 points or five minutes with rotating objectives. |
-| Maps | Pier 7 (56 × 62 m), Alpine Relay (76 × 88 m), Neon District (84 × 92 m) and Red Canyon (92 × 100 m). |
-| Teams and bots | Five seats per team. Bots fill open seats. Casual, Standard, Veteran and Elite bots use different movement tactics, including vaults and wall jumps. Elite keeps Veteran combat strength. |
+| Maps | Pier 7 (56 × 62 m), Alpine Relay (76 × 88 m), Neon District (84 × 92 m), Red Canyon (92 × 100 m), Gale Ridge (104 × 112 m), Iron Works (112 × 120 m) and Lunar Array (120 × 132 m). |
+| Teams and bots | Five seats per team. Players can switch sides before starting. The host or solo player can remove or add individual bots, clear all bots or restore the default 5v5 lineup. Casual, Standard, Veteran and Elite bots use different movement tactics, including vaults and wall jumps. Elite keeps Veteran combat strength. |
 | Movement | Sprint, crouch, slide, momentum-preserving slide jump, vault and one wall bounce per airborne sequence. |
-| Loadout | Choose VOLT-7, RIFT-9, NOVA-3 or BOOM-12 and one of Glock, Deagle or Switch. Cycling is limited to that pair and the knife. The knife adds 20% movement speed and a backstab eliminates in one hit. One grenade per life. |
+| Loadout | Choose VOLT-7, RIFT-9, NOVA-3 or BOOM-12 and one of Glock, Deagle or Switch. Cycling is limited to that pair and the knife. The knife adds 20% movement speed and a backstab eliminates in one hit. |
+| Grenades | One per life. Hold to cook a five-second fuse and release to throw. Live grenades drop on death. Cover blocks damage, and the thrower can be hit. The host tracks fuse time and resolves blasts in multiplayer. |
 | Recovery | Healing starts after three seconds without damage and restores 20 HP per second to 100. The four-second respawn countdown allows loadout changes. If editing continues beyond zero, confirmation releases the respawn. |
 | Results | Humans vote independently on map and mode. All remaining players completing both choices starts the next match immediately. Otherwise the vote closes at 60 seconds. Ties are random among leaders. With no votes the map advances and the mode stays the same. |
-| Preferences | Local XP, gear, input bindings, mouse sensitivity and input mode, field of view, volume, graphics options and window state. Frame stats include FPS and the largest sampled frame gap. |
+| Preferences | Local XP, gear, solo team and bot choices, input bindings, mouse sensitivity and input mode, field of view, volume, graphics options and window state. Frame stats include FPS and the largest sampled frame gap. |
 
 ## Architecture
 
@@ -23,8 +24,8 @@ Paths below are relative to `work/`.
 
 1. **Desktop process.** `desktop/main.cjs` launches a child Go server with `-desktop`. The server reports its ephemeral port over stdout and exits when its stdin pipe closes. Electron serves a bundled page at `blockline://game/`. `desktop/preload.cjs` exposes a small API to the sandboxed renderer. `desktop/alt-space.c` handles Windows Alt+Space on the game’s UI thread during focused play.
 2. **Client.** `main.js` orchestrates menus, input, life state and the game loop. `shell.html`, `style.css`, `controls.js`, `controls.css`, `bindings.js`, `mouse.js` and `voting.js` implement the interface. `display.js`, `ops.js`, `viewmodel.js`, `hud.js` and `audio.js` handle Three.js rendering, model animation, HUD and synthesized sound.
-3. **World and rules.** `maps.js` selects a builder from `port.js`, `alpine.js`, `neon.js` and `canyon.js`. `map-info.js` supplies menu metadata. `world.js` shares scenery helpers for the three larger maps. `navigation.js` supports movement planning. `sim.js` owns the match simulation, bots, collisions, damage, equipment and objectives.
-4. **Multiplayer.** The host renderer runs the authoritative simulation in `arena.js`, validates player inputs and sends snapshots. Guests predict movement and reconcile with snapshots. `host/main.go` manages in-memory rooms, seat allocation, round transitions, WebSocket messages and the voting deadline. `network.js` coordinates the lobby UI and client transport. There is no central account database or persistent matchmaking service.
+3. **World and rules.** `maps.js` selects a builder from `port.js`, `alpine.js`, `neon.js`, `canyon.js` and `frontier.js`. `frontier.js` defines the three largest layouts, with scenery in `ridge.js`, `works.js` and `array.js`. `map-info.js` supplies menu metadata. `world.js` shares scenery helpers for the six larger maps. `navigation.js` supports movement planning. `sim.js` owns the match simulation, bots, collisions, damage, equipment and objectives.
+4. **Multiplayer.** `teams.js` renders the shared solo and lobby controls. Player IDs stay fixed when players change seats. The host renderer runs the authoritative simulation in `arena.js`, validates player inputs and sends snapshots. Guests predict movement and reconcile with snapshots. `host/main.go` manages in-memory rooms, seat allocation, round transitions, WebSocket messages and the voting deadline. `network.js` coordinates the lobby UI and client transport. There is no central account database or persistent matchmaking service.
 5. **Distribution.** `build.cjs` bundles the renderer, fonts, licenses and art. `package-host.py` compiles the Go host, verifies external binaries and assembles releases. `desktop/build/bundle.mjs` packages the Electron ASAR, sets runtime restrictions and applies Windows branding. `desktop/Blockline.nsi` installs and removes the Windows files. `desktop/store/` contains a separate Microsoft Store submission template.
 
 ### Connection choices

@@ -144,11 +144,11 @@ func (h *Hub) openGuest(w http.ResponseWriter, req *http.Request, endpoint strin
 	remote.SetReadLimit(65536)
 	remote.SetReadDeadline(time.Now().Add(6 * time.Second))
 	var rate inviteRate
-	seat := 0
+	playerID := 0
 	for {
 		var p guestPacket
-		if !readInvite(remote, &p) || !rate.allow() || !p.valid(join, seat, route.internet) {
-			if seat == 0 {
+		if !readInvite(remote, &p) || !rate.allow() || !p.valid(join, playerID, route.internet) {
+			if playerID == 0 {
 				if route.internet {
 					problem("The lobby did not confirm your seat. Ask the host for a new invite.")
 				} else {
@@ -161,8 +161,8 @@ func (h *Hub) openGuest(w http.ResponseWriter, req *http.Request, endpoint strin
 			writeInvite(local, map[string]string{"type": p.Type, "message": p.Message})
 			return
 		}
-		if seat == 0 {
-			seat = p.Self
+		if playerID == 0 {
+			playerID = p.Self
 			// The default ping handler answers the host's periodic checks.
 			// Probe both sides independently in case the tunnel terminates
 			// control frames before they reach the guest.
@@ -223,6 +223,7 @@ func (r *inviteRate) allow() bool {
 type guestCommand struct {
 	Type      string `json:"type"`
 	Round     int    `json:"round"`
+	Team      *int   `json:"team,omitempty"`
 	Map       *int   `json:"map,omitempty"`
 	Mode      *int   `json:"mode,omitempty"`
 	Slot      *int   `json:"slot,omitempty"`
@@ -240,6 +241,8 @@ func (m guestCommand) valid() bool {
 		return false
 	}
 	switch m.Type {
+	case "team":
+		return m.Round == 0 && m.Team != nil && *m.Team >= 0 && *m.Team <= 1
 	case "loaded":
 		return true
 	case "input":
@@ -255,19 +258,20 @@ func (m guestCommand) valid() bool {
 // Decode and re-encode only the game's message fields. The browser also
 // validates snapshot contents against the current map before applying them.
 type guestPacket struct {
-	Type     string          `json:"type"`
-	Message  string          `json:"message,omitempty"`
-	Internet bool            `json:"internet,omitempty"`
-	Self     int             `json:"self,omitempty"`
-	Room     *Listing        `json:"room,omitempty"`
-	Roster   []Player        `json:"roster,omitempty"`
-	Round    int             `json:"round"`
-	Vote     *voteStatus     `json:"vote,omitempty"`
-	Data     json.RawMessage `json:"data,omitempty"`
-	Link     json.RawMessage `json:"link,omitempty"`
+	Type         string          `json:"type"`
+	Message      string          `json:"message,omitempty"`
+	Internet     bool            `json:"internet,omitempty"`
+	Self         int             `json:"self,omitempty"`
+	Room         *Listing        `json:"room,omitempty"`
+	Roster       []Player        `json:"roster,omitempty"`
+	DisabledBots *int            `json:"disabledBots,omitempty"`
+	Round        int             `json:"round"`
+	Vote         *voteStatus     `json:"vote,omitempty"`
+	Data         json.RawMessage `json:"data,omitempty"`
+	Link         json.RawMessage `json:"link,omitempty"`
 }
 
-func (p guestPacket) valid(join Message, seat int, internet bool) bool {
+func (p guestPacket) valid(join Message, playerID int, internet bool) bool {
 	if p.Round < 0 || len(p.Link) > 0 {
 		return false
 	}
@@ -275,14 +279,15 @@ func (p guestPacket) valid(join Message, seat int, internet bool) bool {
 	case "error", "closed":
 		return len(p.Message) > 0 && len(p.Message) <= 200
 	case "state", "finish":
-		return seat != 0 && p.Round > 0 && p.Room == nil && len(p.Data) > 0 && p.Data[0] == '{'
+		return playerID != 0 && p.Round > 0 && p.Room == nil && len(p.Data) > 0 && p.Data[0] == '{'
 	case "room":
 	default:
 		return false
 	}
 	r := p.Room
-	if p.Internet != internet || r == nil || r.ID != join.ID || r.Address != "" || p.Self < 1 || p.Self >= 10 ||
-		(seat != 0 && seat != p.Self) || (seat == 0 && r.Phase != "waiting") ||
+	if p.Internet != internet || r == nil || r.ID != join.ID || r.Address != "" || p.Self < 1 || p.Self >= seatCount ||
+		(playerID != 0 && playerID != p.Self) || (playerID == 0 && r.Phase != "waiting") ||
+		(p.DisabledBots != nil && (*p.DisabledBots < 0 || *p.DisabledBots >= 1<<seatCount)) ||
 		!roomName.MatchString(r.Name) || !callsign.MatchString(r.Host) || r.Count != len(p.Roster) ||
 		r.Map < 0 || r.Map >= mapCount || r.Mode < 0 || r.Mode >= modeCount || r.Level < 0 || r.Level > maxBotLevel {
 		return false
@@ -292,14 +297,18 @@ func (p guestPacket) valid(join Message, seat int, internet bool) bool {
 	default:
 		return false
 	}
-	var seats [10]string
+	var names [seatCount]string
+	var taken [seatCount]bool
 	for _, player := range p.Roster {
 		loadout := Message{Slot: player.Slot, Secondary: player.Secondary}
-		if player.ID < 0 || player.ID >= len(seats) || seats[player.ID] != "" ||
+		seat := player.position()
+		if player.ID < 0 || player.ID >= seatCount || names[player.ID] != "" ||
+			seat < 0 || seat >= seatCount || taken[seat] ||
 			!callsign.MatchString(player.Name) || !loadout.validLoadout() {
 			return false
 		}
-		seats[player.ID] = player.Name
+		names[player.ID] = player.Name
+		taken[seat] = true
 	}
-	return seats[0] == r.Host && seats[p.Self] == join.Name
+	return names[0] == r.Host && names[p.Self] == join.Name
 }

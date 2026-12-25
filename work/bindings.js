@@ -14,7 +14,7 @@ export const groups=[
  ]},
  {name:'Equipment',rows:[
   ['fire','Fire','Mouse0','KeyF'],['aim','Aim','Mouse2'],['reload','Reload','KeyR'],
-  ['grenade','Grenade','KeyG'],['primary','Primary','Digit1'],
+  ['grenade','Grenade (hold to cook)','KeyG'],['primary','Primary','Digit1'],
   ['secondary','Secondary','Digit2'],['knife','Knife','Digit3'],
   ['next','Next item','WheelDown'],['previous','Previous item','WheelUp']
  ]}

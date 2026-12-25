@@ -12,7 +12,7 @@ import (
 func TestLanMaxPacket(t *testing.T) {
 	var rooms []Listing
 	for i := 0; i < 17; i++ {
-		rooms = append(rooms, Listing{ID: fmt.Sprintf("%012x", i), Name: strings.Repeat("X", 22), Host: strings.Repeat("Y", 22), Map: i % 4, Mode: 1, Level: i % 4, Phase: "playing", Count: 10})
+		rooms = append(rooms, Listing{ID: fmt.Sprintf("%012x", i), Name: strings.Repeat("X", 22), Host: strings.Repeat("Y", 22), Map: i % mapCount, Mode: 1, Level: i % 4, Phase: "playing", Count: 10})
 	}
 	remote := netip.MustParseAddr("10.21.15.8")
 	packet := lanEncode(65535, rooms)
@@ -41,7 +41,7 @@ func TestLanRejectInvalid(t *testing.T) {
 		t.Fatal("fixture")
 	}
 	invalid := []string{"not a beacon", valid + "\n", valid + "|injected", valid + valid, valid + strings.Repeat(" ", 1232), valid + "\n" + strings.Split(valid, "\n")[1]}
-	for _, bad := range []string{"|14|", "|2x|", "|101|", "|03x|"} {
+	for _, bad := range []string{"|17|", "|2x|", "|101|", "|03x|"} {
 		invalid = append(invalid, strings.Replace(valid, "|0|", bad, 1))
 	}
 	for _, pair := range [][2]string{{"3456\n", "80\n"}, {"3456\n", "65536\n"}, {"|B|", "|   |"}, {"|A|", "|<script>|"}, {"|A|", "|\t|"}, {"|A|", "|12345678901234567890123|"}, {"|0|", "|2|"}, {"|1|", "|4|"}, {"|1|waiting", "|11|waiting"}, {"abcdef", "abcdez"}, {"waiting", "nope"}} {

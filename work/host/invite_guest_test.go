@@ -59,7 +59,7 @@ func TestAppGuestMatch(t *testing.T) {
 	sendGuestLink(t, guest, ready.Link.URL)
 	checkRoom(t, host, "waiting", 0, 2)
 	g := checkRoom(t, guest, "waiting", 0, 2)
-	if g.Self != 5 || g.Room.ID != ready.Room.ID || g.Roster[1].Name != "Guest" ||
+	if g.Self != 5 || g.DisabledBots == nil || *g.DisabledBots != 0 || g.Room.ID != ready.Room.ID || g.Roster[1].Name != "Guest" ||
 		g.Roster[1].Slot != 3 || g.Roster[1].Secondary != 5 {
 		t.Fatalf("incorrect guest %+v", g)
 	}
@@ -69,10 +69,21 @@ func TestAppGuestMatch(t *testing.T) {
 		t.Fatal("duplicate callsign explanation missing")
 	}
 
+	alpha, mask := 0, 1023
+	sendMsg(t, guest, Message{Type: "team", Team: &alpha})
+	checkRoom(t, host, "waiting", 0, 2)
+	checkRoom(t, guest, "waiting", 0, 2)
+	sendMsg(t, host, Message{Type: "bots", DisabledBots: &mask})
 	both := func(phase string, round int) {
-		checkRoom(t, host, phase, round, 2)
-		checkRoom(t, guest, phase, round, 2)
+		t.Helper()
+		for _, c := range []*websocket.Conn{host, guest} {
+			got := checkRoom(t, c, phase, round, 2)
+			if got.DisabledBots == nil || *got.DisabledBots != mask || got.Roster[1].position() != 1 || got.Roster[1].ID != 5 {
+				t.Fatalf("team or bot settings lost in %s, round %d", phase, round)
+			}
+		}
 	}
+	both("waiting", 0)
 	sendMsg(t, host, Message{Type: "start"})
 	both("loading", 1)
 	sendMsg(t, host, Message{Type: "loaded", Round: 1})
@@ -190,6 +201,20 @@ func TestAppGuestScope(t *testing.T) {
 	if !p.valid(join, 0, true) || p.valid(join, 3, true) || p.valid(Message{Name: "G", ID: "fedcba654321"}, 0, true) {
 		t.Fatal("guest role or lobby mismatch")
 	}
+	for _, seat := range []int{-1, 0, 10} {
+		p.Roster[1].Seat = &seat
+		if p.valid(join, 5, true) {
+			t.Fatalf("invalid or duplicate seat %d accepted", seat)
+		}
+	}
+	p.Roster[1].Seat = nil
+	for _, mask := range []int{-1, 1024} {
+		p.DisabledBots = &mask
+		if p.valid(join, 5, true) {
+			t.Fatalf("invalid disabled bot mask %d accepted", mask)
+		}
+	}
+	p.DisabledBots = nil
 	p.Self = 0
 	if p.valid(join, 0, true) {
 		t.Fatal("host role accepted")
@@ -198,7 +223,7 @@ func TestAppGuestScope(t *testing.T) {
 	if p.valid(join, 0, true) {
 		t.Fatal("local role accepted")
 	}
-	for _, kind := range []string{"start", "create", "retry", "state", "finish", "join", "vote", "input"} {
+	for _, kind := range []string{"start", "create", "retry", "state", "finish", "join", "vote", "input", "bots", "team"} {
 		if (guestCommand{Type: kind}).valid() {
 			t.Fatalf("accepted command %q without guest data", kind)
 		}

@@ -1,3 +1,4 @@
+import {validSeats} from './teams.js'
 import {maps} from './map-info.js'
 import {modes,validPair} from './sim.js'
 
@@ -45,7 +46,7 @@ export function validCodeRoom(msg,player,previous){
     typeof r.name!=='string'||!/^[a-zA-Z0-9 _-]{1,22}$/.test(r.name)||
     !index(r.map,maps.length)||!index(r.mode,modes.length)||!index(r.level,4)||
     !['waiting','loading','playing','results'].includes(r.phase)||
-    !Array.isArray(roster)||roster.length>10||r.count!==roster.length)return false
+    !Array.isArray(roster)||roster.length>10||r.count!==roster.length||!validSeats(roster,msg.disabledBots))return false
  if(previous?(previous.id!==r.id||previous.self!==self||previous.host!==r.host):r.phase!=='waiting')return false
  const names=new Map()
  for(const p of roster){
@@ -200,7 +201,7 @@ export function hostCode(room,key,update){
      }
      if(phase!=='playing'||local.readyState!==1||local.bufferedAmount>131072)return end()
      const type=JSON.parse(data)?.type
-     if(!['loaded','input','leave','vote','loadout'].includes(type))return end()
+     if(!['loaded','input','leave','vote','loadout','team'].includes(type))return end()
      local.send(data)
      if(type==='leave')end()
     }catch{end()}

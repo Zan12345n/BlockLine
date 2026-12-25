@@ -1,4 +1,4 @@
-import {dist,clearView,clamp,modes,healDelay,kits,KNIFE,RESPAWN} from './sim.js'
+import {dist,clearView,clamp,modes,healDelay,kits,KNIFE,RESPAWN,GRENADE_FUSE,grenadeDamage} from './sim.js'
 const {min,max,cos,sin,abs,round,ceil}=Math
 const black='rgba(8,19,30,.82)',orange='#ff7234',ice='#4bdaff',light='#e4edf4',colors=[ice,orange,'#ffce60']
 const defaultKeys={forward:'W',left:'A',back:'S',right:'D',sprint:'Shift',crouch:'C',jump:'Space',pause:'Esc',primary:'1',secondary:'2',knife:'3',grenade:'G',reload:'R'}
@@ -33,12 +33,18 @@ export function drawHUD(c,W,H,g,project,inp,stats=''){
   rect(x,y,l,h,'#61707a8c');rect(x,y,l*ratio,h,col)
   for(let i=1;i<10;i++)rect(x+l*i/10,y,1.8,h,'#0c1827cf')
  }
+ function grenadeIcon(x,y,tint,size=1){
+  c.save();c.translate(x,y);c.rotate(-.29);c.scale(size,size)
+  poly(tint,-5,-6,5,-6,9,-2,9,6,5,10,-5,10,-9,6,-9,-2)
+  rect(-5,-11,10,4,tint);rect(-9,0,18,2,'#0b1725');rect(-1,-6,2,16,'#0b1725')
+  c.restore()
+ }
  // Damage vignette and direction cue.
  if(a.hp&&(age<.8||a.hp<32)){
   const gradient=c.createRadialGradient(x,y,min(x,y)*.4,x,y,Math.hypot(x,y))
   gradient.addColorStop(0,'#e7241200');gradient.addColorStop(1,'rgba(239,25,11,'+min(.9,max(0,.84-age*1.35)+(a.hp<32?.33:0))+')')
   rect(0,0,w,h,gradient)
-  if(g.threat&&age<1.3){
+  if(g.threat&&g.threat!==a&&age<1.3){
    c.save();c.translate(x,y);c.rotate(a.yaw+Math.atan2(g.threat.x-a.x,a.z-g.threat.z));c.globalAlpha=min(1,(1.3-age)*2)
    poly('#ff4732',-30,-86,0,-103,30,-86,0,-94)
    c.restore()
@@ -141,12 +147,13 @@ export function drawHUD(c,W,H,g,project,inp,stats=''){
   const r=w-22,Y=24+i*30
   c.globalAlpha=min(1,(4-t+when)*2);rect(r-194,Y,194,26,black)
   text(by.name,r-115,Y+12,14,colors[by.team],'right',700,'Barlow',73)
-  if(backstab){
+  if(by===b)grenadeIcon(r-97,Y+13,orange,.81)
+  else if(backstab){
    c.save();c.translate(r-97,Y+13);c.rotate(Math.PI/4)
    poly('#fff',-2,-10,2,-5,2,2,-2,2)
    rect(-4,2,8,2,light);rect(-1.5,4,3,6,light);c.restore()
   }else text(critical?'✦':'››',r-97,Y+11,19)
-  text(b.name,r-79,Y+12,14,colors[b.team],'left',700,'Barlow',73)
+  text(by===b?'SELF':b.name,r-79,Y+12,14,colors[b.team],'left',700,'Barlow',73)
   c.globalAlpha=1
  })
  if(a.hp){
@@ -171,13 +178,31 @@ export function drawHUD(c,W,H,g,project,inp,stats=''){
    }
   }
   c.restore()
-  if(!melee&&g.load>0){
+  const cooking=g.fuse>0,fuseColor=g.fuse<=1?'#ff5142':g.fuse<=2?orange:'#ffce60'
+  if(cooking){
+   // Each notch is one second. Keep the centre clear for aiming a throw.
+   const step=2*Math.PI/GRENADE_FUSE,start=-Math.PI/2
+   c.save();c.translate(x,y)
+   c.lineWidth=7;c.strokeStyle=black
+   c.beginPath();c.arc(0,0,31,0,2*Math.PI);c.stroke()
+   c.lineWidth=4;c.strokeStyle=fuseColor
+   for(let i=0;i<g.fuse;i++){
+    const angle=start+step*i
+    c.beginPath();c.arc(0,0,31,angle,angle+min(step-.065,step*(g.fuse-i)));c.stroke()
+   }
+   poly(black,-107,43,112,43,107,74,-112,74)
+   grenadeIcon(-91,58,fuseColor,.86)
+   text((ceil(g.fuse*10)/10).toFixed(1)+'s',-56,58,22,fuseColor,'center',800)
+   rect(-28,49,1,19,'#d7e9fd5c')
+   text('RELEASE TO THROW',39,58,16,light,'center',700,'BC',120)
+   c.restore()
+  }else if(!melee&&g.load>0){
    shadow(true);text('RELOADING',x,y+51,16)
    shadow(false);rect(x-43,y+66,86,3,black);rect(x-43,y+66,86*g.reloadProgress,3,orange)
   }else if(low){
    shadow(true);text('[ '+label('reload').toUpperCase()+' ]  RELOAD',x,y+56,17,'#ffe7c0','center',700,'BC',212);shadow(false)
   }
-  const prompt=!g.load&&g.aim<.6&&!inp.fire&&!low
+  const prompt=!cooking&&!g.load&&g.aim<.6&&!inp.fire&&!low
   const sliding=g.slide>0,canVault=(prompt||sliding)&&g.vaultPlan(inp)
   if(prompt&&(canVault||g.bounceNormal())){
    const key=label('jump').toUpperCase()
@@ -188,11 +213,38 @@ export function drawHUD(c,W,H,g,project,inp,stats=''){
    text(canVault?'VAULT':'WALL BOUNCE',half-10,0,16,'white','right')
    c.restore()
   }
+  // Point to the most urgent exposed grenade, including our own rebounds.
+  // Ownership has already been remapped to the local actor indices.
+  let danger=null
+  for(const p of g.projectiles){
+   const owner=g.actors[p.owner]
+   if(owner!==a&&owner.team===a.team)continue
+   // No warning flash on a safe outbound throw. A close rebound or a
+   // last-moment release is still dangerous to the thrower.
+   if(owner===a&&p.t>.5&&Math.hypot(p.vx,p.vz)>10&&(p.x-a.x)*p.vx+(p.z-a.z)*p.vz>=0)continue
+   if((!danger||p.t<danger.t)&&grenadeDamage(g.map.walls,p,a)>0)danger=p
+  }
+  let alertY=y+h*.176
+  if(danger){
+   const bearing=a.yaw+Math.atan2(danger.x-a.x,a.z-danger.z)
+   const radius=cooking?155:127
+   const dx=sin(bearing)*radius,dy=-cos(bearing)*radius
+   const color=danger.t<=1?'#ff4436':orange
+   c.save();c.translate(x+dx,y+dy)
+   c.save();c.rotate(bearing)
+   poly(black,-13,-18,0,-34,13,-18)
+   poly(color,-9,-20,0,-31,9,-20)
+   c.restore()
+   circle(0,0,19,black);circle(0,0,16,color)
+   grenadeIcon(0,0,'#fff')
+   c.restore()
+   if(dy>0)alertY=max(alertY,y+dy+46)
+  }
   let index=0
   g.alerts.forEach(alert=>{
    const age=t-alert.t
    if(age>1.9)return
-   const cy=y+h*.176+index++*29
+   const cy=alertY+index++*29
    c.globalAlpha=min(1,(1.9-age)*3.2);rect(x-112,cy-13,224,26,black)
    text(alert.caption,x-96,cy,16,'white','left',700,'BC',130);text('+'+alert.xp+' XP',x+96,cy,16,'#ff993c','right')
    c.globalAlpha=1
@@ -238,15 +290,13 @@ export function drawHUD(c,W,H,g,project,inp,stats=''){
   item(g.secondary,'secondary',bar*.38+2,bar*.71)
   item(KNIFE,'knife',bar*.71+2,bar-5)
   poly(black,0,0,bar,0,bar,-row,8,-row)
-  const mid=-row/2,iconX=32+badge('grenade',14,mid,false),split=iconX+47
-  c.save();c.translate(iconX,mid);c.rotate(-.29)
-  const tint=g.grenades?ice:'#8393a2'
-  poly(tint,-5,-6,5,-6,9,-2,9,6,5,10,-5,10,-9,6,-9,-2)
-  rect(-5,-11,10,4,tint);rect(-9,0,18,2,'#0b1725');rect(-1,-6,2,16,'#0b1725')
-  c.restore()
-  text(g.grenades,iconX+24,mid-1,28,g.grenades?'#fff':'#94a4b4','center',800)
+  const mid=-row/2,iconX=32+badge('grenade',14,mid,cooking),split=iconX+47
+  grenadeIcon(iconX,mid,cooking?fuseColor:g.grenades?ice:'#8393a2')
+  text(cooking?'!':g.grenades,iconX+24,mid-1,28,cooking?fuseColor:g.grenades?'#fff':'#94a4b4','center',800)
   rect(split,mid-13,1,26,'#dfefff44')
-  if(melee){
+  if(cooking){
+   hudBar(split+14,mid-4,bar-split-28,8,fuseColor,g.fuse/GRENADE_FUSE)
+  }else if(melee){
    for(let i=0;i<3;i++){
     const X=split+15+i*9
     poly(ice,X,mid-8,X+4,mid-8,X+10,mid,X+4,mid+8,X,mid+8,X+6,mid)
@@ -317,9 +367,9 @@ export function drawHUD(c,W,H,g,project,inp,stats=''){
   for(let team=0;team<2;team++){
    const Y=-205+team*235
    rect(-277,Y,554,32,team?'#9b3b2088':'#05658599')
-   text(g.online?((team^(g.team||0))?'BRAVO':'ALPHA'):(team?'ORANGE':'BLUE'),-258,Y+16,20,colors[team],'left')
+   text((team^g.team)?'BRAVO':'ALPHA',-258,Y+16,20,colors[team],'left')
    for(const [i,label] of ['ELIMS','DEATHS',g.mode?'HOLD':'ASSISTS'].entries())text(label,30+i*94,Y+16,16,light,'center')
-   g.actors.filter(b=>b.team===team).sort((a,b)=>b.kills-a.kills).forEach((b,j)=>{
+   g.actors.filter(b=>b.team===team&&!b.vacant).sort((a,b)=>b.kills-a.kills).forEach((b,j)=>{
     const y=Y+51+36*j
     if(b===a)rect(-277,y-16,554,33,'#ffffff19')
     text(b.name+(b===a&&g.online?'  (YOU)':''),-258,y,18,b.hp?'white':'#95a4b8','left',700,'Barlow')
