@@ -7,7 +7,7 @@ import {buildPort} from './port.js'
 let seed=0x751dec
 const random=Math.random
 Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296)
-const {Session,prep,kits,KNIFE,RESPAWN}=await import('./sim.js')
+const {Session,prep,kits,KNIFE,RESPAWN,GRENADE_FUSE}=await import('./sim.js')
 Math.random=random
 const map=prep(buildPort(new Scene()))
 function solo(slot=3,secondary=6){
@@ -33,6 +33,7 @@ function eliminate(g){
 
 assert.equal(RESPAWN,4)
 assert.equal(KNIFE,7)
+assert.equal(GRENADE_FUSE,5)
 for(const p of [0,1,2,3])for(const s of [4,5,6]){
  const g=solo(p,s)
  assert.deepEqual([g.primary,g.secondary,g.slot],[p,s,p])
@@ -95,6 +96,82 @@ for(const p of [0,1,2,3])for(const s of [4,5,6]){
  g.toss()
  assert.equal(g.projectiles.length,1)
  assert.notEqual(g.projectiles[0].id,id)
+}
+{
+ // A tap and a cooked throw share the same clock, starting at pin pull.
+ const g=solo(),events=[]
+ g.emit=e=>events.push(e)
+ g.me.protect=1
+ g.ammo[g.slot]--
+ g.reload()
+ assert(g.load>0)
+ assert(g.prime())
+ assert(!g.prime())
+ assert.deepEqual([g.fuse,g.grenades,g.me.protect,g.load],[5,0,0,0])
+ assert(!g.select(g.secondary)&&!g.shoot())
+ g.reload()
+ tick(g,3.25,{fire:true,aim:true})
+ assert.deepEqual([g.ammo[g.slot],g.aim,g.load,g.projectiles.length],[kits[g.slot].size-1,0,0,0])
+ assert.equal(events.filter(e=>e==='fuseTick').length,3)
+ g.me.yaw=-Math.PI/2
+ assert(g.toss()&&!g.toss())
+ const p=g.projectiles[0]
+ assert.equal(g.fuse,0)
+ assert(Math.abs(p.t-1.75)<1e-6&&p.vx>0,'Release should use current aim and remaining fuse')
+ tick(g,1.74)
+ assert.equal(g.blasts.length,0)
+ tick(g,.01)
+ assert.equal(g.blasts.length,1)
+ for(const name of ['prime','toss','blast'])assert.equal(events.filter(e=>e===name).length,1)
+}
+{
+ const g=solo(),ally=target(g,1),events=[]
+ g.emit=e=>events.push(e)
+ assert(g.prime())
+ tick(g,GRENADE_FUSE-.01)
+ assert.equal(g.me.hp,100)
+ tick(g,.01)
+ assert.deepEqual([g.me.hp,g.me.deaths,g.me.kills,g.xp,...g.score],[0,1,0,0,0,0])
+ assert.deepEqual([g.fuse,g.projectiles.length,g.blasts.length,ally.hp],[0,0,1,100])
+ assert.equal(g.killer,'Your grenade')
+ assert(!events.some(e=>['toss','hit','kill'].includes(e)))
+ assert(!g.toss()&&!g.prime())
+ tick(g,RESPAWN+.05)
+ assert.deepEqual([g.grenades,g.fuse,g.me.hp],[1,0,100])
+}
+{
+ // A live grenade falls at the carrier's position, keeping its owner and
+ // its remaining time even if a respawn occurs before the blast.
+ const g=solo(),enemy=target(g)
+ assert(g.prime())
+ tick(g,.25)
+ eliminate(g)
+ const [p]=g.projectiles
+ assert.equal(g.fuse,0)
+ assert.deepEqual([p.x,p.z,p.owner,p.vx,p.vz],[g.me.x,g.me.z,g.me.id,0,0])
+ assert(Math.abs(p.t-4.75)<1e-6)
+ tick(g,RESPAWN+.05)
+ assert(g.toss())
+ assert.equal(g.projectiles.length,2)
+ assert.notEqual(p.id,g.projectiles[1].id)
+ tick(g,.75)
+ assert.deepEqual([g.projectiles.length,g.blasts.length,enemy.hp,g.me.kills],[1,1,0,1])
+}
+{
+ // Movement adds momentum. A bank shot can return and hurt its owner.
+ const g=solo(),still=solo()
+ Object.assign(g.me,{vx:5,vz:-6,vy:2})
+ assert(g.toss()&&still.toss())
+ const [p]=g.projectiles,[q]=still.projectiles
+ assert.equal(q.t,GRENADE_FUSE)
+ assert(p.vx>q.vx&&p.vz<q.vz&&p.vy>q.vy)
+ Object.assign(q,{x:5.1,z:24.3,y:.7,vz:-10,vy:0,t:.15})
+ Object.assign(still.me,{x:5.1,z:25.5})
+ tick(still,.1)
+ assert(q.vz>0,'Grenade passed through a crate')
+ tick(still,.06)
+ assert.equal(still.me.hp,0)
+ assert.equal(still.me.kills,0)
 }
 {
  const g=solo()
@@ -168,4 +245,4 @@ for(const [name,id,z,yaw,protect,hp] of [
  assert.deepEqual(g.ammo,ammo)
  assert.equal(g.load,0)
 }
-console.log('Loadout pairs, respawn editing, gear changes, grenade limits and cover, sidearms, shotgun, knife speed and backstabs passed')
+console.log('Loadout pairs, respawn editing, gear changes, grenade cooking, bounce, self-damage, drops and cover, sidearms, shotgun, knife speed and backstabs passed')

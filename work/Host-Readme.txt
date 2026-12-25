@@ -27,7 +27,7 @@ Play with friends on different networks
    Send the BL- code privately to your friends. Keep the game open.
 3. Friends select Find Lobby, enter a callsign, paste the code and select
    Join by code. They can do this directly inside the game.
-4. Wait for everyone to appear before Start Match. Bots fill open slots.
+4. Check Teams & bots before selecting Start Match.
    Closing the host game ends the invitation and the match.
 
 Internet codes use PeerJS for introductions, Google STUN for network
@@ -37,6 +37,22 @@ when a direct path is unavailable. Use these free services with trusted
 friends. Availability depends on both networks and the providers.
 The code expires with the lobby. Code mode does not start cloudflared
 or require a temporary website. No port forwarding is required.
+
+Teams & bots
+
+- Solo Play uses the team and bots you chose in Match Settings. Open the
+  map card in the lower right of the main menu to edit them. You can
+  remove every bot to explore a map alone. Your choices are saved locally.
+- For multiplayer, use the same updated build on every computer. Open
+  the lobby and choose your team before the host starts the match.
+- Switch teams moves you between Alpha and Bravo. You can take a bot's
+  place or an empty slot. Each team has room for five players. Your own
+  team is always blue on your screen.
+- In solo play or as host, choose Remove or Add bot for a single slot.
+  Remove all bots keeps the match human-only even if someone leaves.
+  Fill with bots restores automatic replacements for all vacant slots.
+  To play 1v1, remove all bots and join opposite teams.
+- Teams and bot settings stay in effect for rematches.
 
 Custom controls
 
@@ -77,6 +93,9 @@ at the bottom right of the main menu to open Match Settings.
 - Alpine Relay (76 x 88 m) has a central bridge, gondolas and snowy lanes.
 - Neon District (84 x 92 m) has a night market, buses and a metro line.
 - Red Canyon (92 x 100 m) has a mining town beneath a railway bridge.
+- Gale Ridge (104 x 112 m) has dirt roads, timber barns and wind turbines.
+- Iron Works (112 x 120 m) has rail sidings and a crane above the casting halls.
+- Lunar Array (120 x 132 m) has a landing pad, numbered hubs and radio dishes.
 
 Every map supports Team Deathmatch and Hardpoint. In Hardpoint, the
 minimap shows the active zone. An arrow points to it when it is off screen.
@@ -105,8 +124,14 @@ Loadout and respawning
   You cannot switch to another loadout while alive.
 - The knife gives you 20% more movement speed while you hold it.
   In the game, a backstab eliminates an opponent in one hit.
-- Press G to throw your one grenade. You get another when you respawn.
-  Switching gear and reloading do not refill it.
+- Tap G to throw a grenade, or hold G to cook it. The five-second fuse
+  starts when you press G. Release to throw with the time left on the ring.
+  Running and jumping add momentum. Grenades bounce off walls and cover.
+- If you hold too long, the grenade explodes in your hand. If you die
+  while cooking, the live grenade drops where you fell. Opening the pause
+  menu releases it. You get one new grenade each time you respawn.
+- A grenade icon points toward nearby danger. Solid cover blocks the
+  blast. Your grenade can hurt you and enemies, but teammates are safe.
 - After an elimination you respawn in four seconds with the same gear.
   To change gear, press L or select Loadout during the countdown.
   The timer keeps running while you choose. If it reaches zero, your

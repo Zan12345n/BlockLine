@@ -3,7 +3,10 @@ export const maps=[
  {name:'Pier 7',area:'56 × 62'},
  {name:'Alpine Relay',area:'76 × 88'},
  {name:'Neon District',area:'84 × 92'},
- {name:'Red Canyon',area:'92 × 100'}
+ {name:'Red Canyon',area:'92 × 100'},
+ {name:'Gale Ridge',area:'104 × 112'},
+ {name:'Iron Works',area:'112 × 120'},
+ {name:'Lunar Array',area:'120 × 132'}
 ]
 export const mapName=id=>maps[id]?.name||maps[0].name
 export function pickMap(selected,scope){

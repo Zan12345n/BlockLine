@@ -1,6 +1,6 @@
 # BLOCKLINE
 
-BLOCKLINE is a keyboard-and-mouse 5v5 desktop shooter for Windows and Linux x64. Play offline against bots or host a lobby for friends. The host computer runs the match.
+BLOCKLINE is a keyboard-and-mouse desktop shooter for up to five players per team on Windows and Linux x64. Play offline against bots or host a lobby for friends. The host computer runs the match.
 
 [Player guide](work/Host-Readme.txt) · [Current features and open issues](PROJECT_STATUS.md) · [Contributor guide](AGENTS.md)
 

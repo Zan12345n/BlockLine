@@ -9,23 +9,27 @@ for(const bad of [code.slice(0,-1),code+'A',code.replace('H','0'),code.replace('
 
 const packet={
  type:'room',internet:true,self:5,round:0,
- room:{id:'28bc1534ad19',host:'Sage',name:'Signal Check',count:2,phase:'waiting',map:3,mode:1,level:3,address:''},
+ room:{id:'28bc1534ad19',host:'Sage',name:'Signal Check',count:2,phase:'waiting',map:6,mode:1,level:3,address:''},
  roster:[{id:0,name:'Sage',slot:3,secondary:6},{id:5,name:'Redwood',slot:0,secondary:4}]
 }
 const previous={id:packet.room.id,host:packet.room.host,self:5}
 const check=(m,p)=>validCodeRoom(m,'Redwood',p)
 assert.ok(check(packet))
+const switched={...packet,disabledBots:1023,roster:packet.roster.map((p,i)=>({...p,seat:i?0:5}))}
+assert.ok(check(switched,previous))
 for(const phase of ['loading','playing','results']){
  const m={...packet,round:1,room:{...packet.room,phase}}
  assert.ok(!check(m))
  assert.ok(check(m,previous))
 }
 for(const change of [
+ ...[-1,1024,1.1,null,'3'].map(disabledBots=>({disabledBots})),
+ ...[-1,10,1.1,null,'3',0].map(seat=>({roster:[packet.roster[0],{...packet.roster[1],seat}]})),
  {self:0},{self:4},{self:5.1},{round:-1},{round:0.1},{link:null},{internet:false},{roster:[]},
  {roster:[packet.roster[0],null]},
  {roster:[...packet.roster,packet.roster[1]],room:{...packet.room,count:3}},
  ...[{secondary:3},{slot:4},{name:'Other'}].map(p=>({roster:[packet.roster[0],{...packet.roster[1],...p}]})),
- ...[{phase:'unknown'},{count:22},{level:4},{mode:2},{map:4},{map:-1},{host:'Guest'},{id:'?'},{name:'<>'}].map(r=>({room:{...packet.room,...r}}))
+ ...[{phase:'unknown'},{count:22},{level:4},{mode:2},{map:7},{map:-1},{host:'Guest'},{id:'?'},{name:'<>'}].map(r=>({room:{...packet.room,...r}}))
 ]){
  assert.equal(check({...packet,...change}),false)
  assert.equal(check({...packet,...change},previous),false)

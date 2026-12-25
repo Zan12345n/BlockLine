@@ -132,6 +132,18 @@ function synth(id) {
       tone(.035,.107,1380,295,.095,.026,2.8,.22)
       chime(.081,2160,.064,.172)
       break
+    case 'prime':
+      // Short scrape, metal pin snapping free and a ringing pull tab.
+      tick(0,.77,.71)
+      air(.012,.091,1180,5700,.46,.033,2.7)
+      tick(.074,1.42,.96)
+      chime(.076,2160,.16,.19)
+      chime(.09,2930,.083,.15)
+      break
+    case 'fuseTick':
+      tick(0,1.08,.68)
+      tone(.001,.092,1560,1540,.26,.001,3.8,.18)
+      break
     case 'toss':
       tick(0,1.39,.76)
       chime(.014,950,.114,.133)
@@ -316,7 +328,7 @@ function synth(id) {
 function warm() {
   if (!globalThis.requestIdleCallback) return
   const queue=['volt','echo','hit','crit','kill','hurt','rift','nova','right','left','latch','charge','eject','down','swap','capture',
-    'slide','jump','boom','light','heavy','switch','slash','toss','blast']
+    'slide','jump','boom','light','heavy','switch','slash','prime','fuseTick','toss','blast']
   function next() {
     if (!ctx || ctx.state==='closed') return
     const name=queue.shift()
@@ -406,6 +418,8 @@ export const audio = {
   botSlash(distance,pan) {
     if(Number.isFinite(distance))play('slash',.54/(1+(distance/5)**2),vary(.13),.06,pan)
   },
+  prime() { stop('reload'); play('prime') },
+  fuseTick:()=>play('fuseTick',1,1,.1),
   toss() { stop('reload'); play('toss',1,vary(.055),.15) },
   blast(distance,pan) {
     const d=Number.isFinite(distance)?clamp(distance,0,85):12

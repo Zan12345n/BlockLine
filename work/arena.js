@@ -1,8 +1,10 @@
-import { Session, kits, clamp, ease, dist, KNIFE, RESPAWN, SLIDE, SLIDE_COOLDOWN, validPair } from './sim.js'
+import { Session, kits, clamp, ease, dist, KNIFE, RESPAWN, GRENADE_FUSE, SLIDE, SLIDE_COOLDOWN, validPair } from './sim.js'
+import {seatOf,validSeats} from './teams.js'
 
-// Each seat has one server id. The renderer always expects the local player
-// at index zero and their allies at 1..4. Remap references only on receipt.
+// Snapshot rows start with the host and their four allies. Each renderer
+// expects the local player at index zero and their own allies at 1..4.
 const seat = n => Number.isInteger(n) && n >= 0 && n < 10
+const relativeSeat = (n,first) => 5*((n>=5)^(first>=5))+(n-first+10)%5
 const integer = (n, max = 1e9) => Number.isInteger(n) && n >= 0 && n <= max
 const finite = (n, max) => Number.isFinite(n) && Math.abs(n) <= max
 const numbers = (row, len) => {
@@ -14,8 +16,17 @@ const round = x => Math.round(x*1000)/1000
 const noop = () => {}
 const idle = {forward:0, right:0}
 const safeName = name => String(name || '').replace(/[<>&"'\u0000-\u001f\u007f]/g,'').trim().slice(0,16)
+function seatPlayer(a,{id,name,slot}){
+ a.botName=a.name
+ a.name=safeName(name)||'Player '+(id+1)
+ a.human=true
+ a.vacant=false
+ a.hp=100
+ a.kitSlot=slot
+ a.duck=0
+}
 // Keep bit 16 reserved so older clients encode the remaining flags correctly.
-const flags = {fire:1, aim:2, run:4, crouch:8, alive:32, editing:64, spent:128}
+const flags = {fire:1, aim:2, run:4, crouch:8, alive:32, editing:64, spent:128, cooking:256}
 const permitted=(slot,primary,secondary)=>slot===primary||slot===secondary||slot===KNIFE
 const readFlags = (right,forward,bits) => ({right,forward,fire:!!(bits&1),aim:!!(bits&2),run:!!(bits&4),crouch:!!(bits&8)})
 const movement = ({x,y,z,vx,vy,vz,grounded,motion,motionLeft,bounced,slide,slideAir,slideCooldown}) =>
@@ -42,7 +53,8 @@ const validInput = p => {
  if (!integer(p?.seq) || !numbers(p.keys,13)) return false
  const [life,right,forward,yaw,pitch,bits,slot,trigger,jump,reload,primary,secondary,slide] = p.keys
  return integer(life,500) && finite(right,1) && finite(forward,1) &&
-   finite(yaw,7) && finite(pitch,1.48) && integer(bits,255) &&
+   finite(yaw,7) && finite(pitch,1.48) && integer(bits,511) &&
+   (!(bits&flags.cooking) || (bits&(flags.alive|flags.spent))===flags.alive) &&
    validPair(primary,secondary) && permitted(slot,primary,secondary) &&
    integer(trigger) && integer(jump) && integer(reload) && integer(slide)
 }
@@ -50,8 +62,8 @@ const validInput = p => {
 // The owner advances the world once. Each additional player gets the same
 // movement, cooldown, ammo and collision rules as solo, on the shared actors.
 class Authority extends Session {
- constructor(map,settings,effects,roster) {
-  super(map,settings)
+ constructor(map,settings,effects,roster,hostSeat) {
+  super(map,settings,undefined,hostSeat)
   this.online=true
   this.seq=0
   this.people=new Map()
@@ -65,13 +77,9 @@ class Authority extends Session {
    effects(event,a,b,c)
   }
   for(const person of roster){
-   const {id,slot,name,secondary=4}=person
+   const {id,slot,secondary=4}=person
    const a=this.actors[id]
-   a.botName=a.name
-   a.name=safeName(name)||'Player '+(id+1)
-   a.human=true
-   a.kitSlot=slot
-   a.duck=0
+   seatPlayer(a,person)
    if(!id)continue
    const user=new Session(map,{...settings,slot,secondary},(event,index,point,hit)=>{
     if(event==='fire')this.emit('botFire',a,point,hit)
@@ -110,9 +118,10 @@ class Authority extends Session {
    if(slide!==record.slide)user.startSlide(record.controls)
    if(jump!==record.jump)user.jump(record.controls)
    if(reload!==record.reload)user.reload()
-   // Repeat the request throughout this life. The owner's inventory makes it
-   // idempotent and a new life number invalidates all old requests.
-   if((bits&flags.spent)&&user.grenades)user.toss()
+   // Only the owner measures cooking time. Hold and release are repeated
+   // states. A release arriving without a hold is a full-fuse quick throw.
+   if((bits&flags.cooking)&&user.grenades)user.prime()
+   if((bits&flags.spent)&&(user.grenades||user.fuse))user.toss()
   }else{
    record.controls=idle
    if(!a.hp && !(bits&flags.alive)){
@@ -126,11 +135,19 @@ class Authority extends Session {
  drop(id){
   if(!this.people.delete(id))return false
   const a=this.actors[id]
-  a.name=a.botName
   a.human=false
   a.kitSlot=0
   a.duck=0
-  if(a.hp)super.spawn(a,false)
+  if(this.disabledBots & (1<<a.seat)){
+   a.vacant=true
+   a.hp=a.respawn=0
+   this.traces[id]=null
+   // Keep the shared array in place for the remaining human sessions.
+   for(let i=this.projectiles.length-1;i>=0;i--)if(this.projectiles[i].owner===id)this.projectiles.splice(i,1)
+  }else{
+   a.name=a.botName
+   if(a.hp)super.spawn(a,false)
+  }
   for(const r of this.people.values())r.tags[id]=-100
   return true
  }
@@ -143,6 +160,7 @@ class Authority extends Session {
   owner.user.spawn(a,first)
   owner.controls=idle
   a.duck=0
+  a.cooking=false
  }
  bot(a,dt){
   const record=this.people.get(a.id)
@@ -153,6 +171,7 @@ class Authority extends Session {
   user.play(dt,record.controls)
   a.aimPitch=user.pitch
   a.duck=user.crouch
+  a.cooking=!!user.fuse
  }
  play(dt,input){
   super.play(dt,input)
@@ -163,7 +182,7 @@ class Authority extends Session {
   if(!a.hp || a.protect>0 || this.end)return
   const victim=this.people.get(a.id), shooter=this.people.get(by.id)
   if(victim)victim.user.threat=by
-  if(shooter){
+  if(shooter&&by!==a){
    shooter.tags[a.id]=this.time
    // Grenade impacts happen in the shared world, outside user.play().
    shooter.user.hitAt=this.time
@@ -171,9 +190,10 @@ class Authority extends Session {
   }
   super.damage(a,by,amount,critical)
   if(!a.hp){
+   if(victim)victim.user.dropGrenade()
    for(const p of this.people.values()){
     p.user.time=this.time
-    p.user.credit(a,by,critical,p.tags[a.id])
+    if(by!==a)p.user.credit(a,by,critical,p.tags[a.id])
     p.tags[a.id]=-100
    }
   }
@@ -201,9 +221,13 @@ class Authority extends Session {
    players:this.actors.map(a=>{
     const row=this.people.get(a.id),p=a.id===0?this:row?.user
     // Transmit ammo only for the two equipped slots, in loadout order.
-    return p?[row?.ack||0,p.slot,p.ammo[p.primary],p.ammo[p.secondary],p.grenades,
+    if(!p)return null
+    const player=[row?.ack||0,p.slot,p.ammo[p.primary],p.ammo[p.secondary],p.grenades,
      round(p.load),round(p.cool),p.xp,round(p.hitAt),round(p.killAt),
-     Number(!!p.head),p.threat?.id??-1,p.primary,p.secondary]:null
+     Number(!!p.head),p.threat?.id??-1,p.primary,p.secondary]
+    // Keep idle rows unchanged. A live fuse must never round to zero.
+    if(p.fuse)player.push(Math.max(.001,round(p.fuse)))
+    return player
    }),
    projectiles:this.projectiles.map(p=>[p.id,p.owner,p.x,p.y,p.z,p.vx,p.vy,p.vz,p.t].map(round)),
    blasts:this.blasts.map(p=>[p.id,p.x,p.y,p.z].map(round)),
@@ -224,6 +248,8 @@ function validSnapshot(data,game){
  for(const rows of [data.actors,data.traces,data.players])if(!Array.isArray(rows)||rows.length!==10)return false
  for(let i=0;i<10;i++){
   const a=data.actors[i],p=data.players[i],s=data.traces[i]
+  const actor=game.fromServer(i)
+  if(p===null?i===0:!actor.human)return false
   if(!numbers(a,28) || !finite(a[0],bounds.x) || a[1]<0 || a[1]>game.ceiling || !finite(a[2],bounds.z) || !finite(a[3],7) || !finite(a[4],2) ||
    !finite(a[5],18) || !finite(a[6],fallSpeed) || !finite(a[7],18) || !finite(a[8],18) || a[8]<0 || a[9]<0 || a[9]>100 ||
    !finite(a[10],2) || !finite(a[11],RESPAWN) || !finite(a[12],301) || !finite(a[13],301) ||
@@ -231,13 +257,16 @@ function validSnapshot(data,game){
    !integer(a[22],2) || a[23]<0 || a[23]>.75 || !integer(a[24],1) ||
    a[25]<0 || a[25]>SLIDE || !integer(a[26],1) || a[27]<a[25] || a[27]>SLIDE_COOLDOWN ||
    a[25]&&!a[20] || a[26]&&a[20] || (a[25]||a[26])&&a[22])return false
-  if(p!==null && (!numbers(p,14)||!integer(p[0])||!validPair(p[12],p[13])||!permitted(p[1],p[12],p[13])||
+  if(p===null && (game.disabledBots & (1<<actor.seat)) && (a[9]||a[11]))return false
+  if(p!==null && (!(numbers(p,14)||numbers(p,15))||!integer(p[0])||!validPair(p[12],p[13])||!permitted(p[1],p[12],p[13])||
+   (p.length===15&&(!a[9]||p[4]||p[5]||p[14]<=0||p[14]>GRENADE_FUSE))||
    !integer(p[2],kits[p[12]].size)||!integer(p[3],kits[p[13]].size)||!integer(p[4],1)||!finite(p[5],5)||!finite(p[6],2)||
    !integer(p[7],240000)||!finite(p[8],301)||!finite(p[9],301)||!integer(p[10],1)||!integer(p[11]+1,10)))return false
   if(s!==null&&(!numbers(s,4)||!s.every(n=>finite(n,traceLimit))||!integer(s[3],1)))return false
  }
- return Array.isArray(data.projectiles)&&data.projectiles.length<=10&&data.projectiles.every(p=>
-   numbers(p,9)&&integer(p[0])&&seat(p[1])&&p.slice(2,8).every(n=>finite(n,100))&&p[8]>=0&&p[8]<=10) &&
+ // A player can respawn and throw again before the previous fuse expires.
+ return Array.isArray(data.projectiles)&&data.projectiles.length<=20&&data.projectiles.every(p=>
+   numbers(p,9)&&integer(p[0])&&seat(p[1])&&p.slice(2,8).every(n=>finite(n,100))&&p[8]>=0&&p[8]<=GRENADE_FUSE) &&
    Array.isArray(data.blasts)&&data.blasts.length<=10&&data.blasts.every(b=>
    numbers(b,4)&&integer(b[0])&&b.slice(1).every(n=>finite(n,100))) &&
    Array.isArray(data.kills)&&data.kills.length<=4&&data.kills.every(k=>
@@ -245,12 +274,13 @@ function validSnapshot(data,game){
 }
 
 class Replica extends Session {
- constructor(map,settings,effects,roster,id){
-  super(map,settings,effects)
+ constructor(map,settings,effects,roster,hostSeat,id){
+  super(map,settings,effects,hostSeat)
   this.online=true
   this.predicting=true
   this.id=id
-  this.team=id>=5?1:0
+  this.opposite=Number(id>=5)
+  this.team^=this.opposite
   this.ack=0
   this.seq=0
   this.since=0
@@ -270,24 +300,17 @@ class Replica extends Session {
    const {id,team}=b
    Object.assign(b,a,{id,team,botName:a.name})
   }
-  for(const person of roster){
-   const b=this.fromServer(person.id)
-   b.human=true
-   b.kitSlot=person.slot
-   b.name=safeName(person.name)||'Player '+(person.id+1)
-  }
+  for(const person of roster)seatPlayer(this.fromServer(person.id),person)
   this.emit=(event,...args)=>{
    if(event==='jump')this.jumps++
    if(event==='slide')this.slides++
    if(event==='reload')this.reloads++
-   if(event==='swap'||event==='fire'||event==='reload'||event==='slash'||event==='toss')this.lastAction=this.localClock
+   if(event==='swap'||event==='fire'||event==='reload'||event==='slash'||event==='prime'||event==='toss')this.lastAction=this.localClock
    effects(event,...args)
   }
  }
  fromServer(id){
-  const index=(id%5-this.id%5+5)%5
-  const team=(id>=5?1:0)^this.team
-  return this.actors[index+5*team]
+  return this.actors[relativeSeat(id,this.id)]
  }
  jump(input=this.controls){
   const accepted=super.jump(input)
@@ -352,7 +375,8 @@ class Replica extends Session {
   const m=this.me,c=this.controls
   let bits=m.hp?flags.alive:0
   if(!m.hp&&this.editing)bits|=flags.editing
-  if(!this.grenades)bits|=flags.spent
+  if(this.fuse)bits|=flags.cooking
+  else if(!this.grenades)bits|=flags.spent
   for(const key of ['fire','aim','run','crouch'])if(c[key])bits|=flags[key]
   const seq=++this.seq
   const axes=this.jumpInput||c
@@ -366,8 +390,13 @@ class Replica extends Session {
   const m=this.me
   const [ack,slot,c0,c1,grenades,load,cool]=player
   const primary=player[12],secondary=player[13]
-  // A stale pre-throw snapshot cannot put a spent grenade back.
-  if(spawn||grenades===0)this.grenades=grenades
+  // Within a life, only advance from available to held to spent. Stale
+  // snapshots must neither re-arm a throw nor cancel a pending prime.
+  if(spawn||!m.hp||!grenades){
+   if(spawn||!m.hp||!player[14])this.fuse=0
+   else if(this.fuse||this.grenades)this.fuse=player[14]
+   this.grenades=grenades
+  }
   const sample=this.history.find(s=>s.seq===ack)
   // An older acknowledgement cannot cancel an unconfirmed jump. If a
   // confirmed action took a different path, restore position and momentum
@@ -407,9 +436,12 @@ class Replica extends Session {
    this.ammo[primary]=c0;this.ammo[secondary]=c1
    this.cool=cool
    const delay=sample?Math.min(.25,this.localClock-sample.time):0
-   const remaining=Math.max(0,load-delay)
-   if(this.load<=0||Math.abs(remaining-this.load)>.2)this.load=remaining
-   if(load>0&&this.load<=0)this.ammo[slot]=kits[slot].size
+   if(this.fuse)this.load=0
+   else{
+    const remaining=Math.max(0,load-delay)
+    if(this.load<=0||Math.abs(remaining-this.load)>.2)this.load=remaining
+    if(load>0&&this.load<=0)this.ammo[slot]=kits[slot].size
+   }
   }
   if(spawn)this.emit('spawn')
  }
@@ -422,10 +454,10 @@ class Replica extends Session {
   const [time,end,s0,s1,x,z,zt,hold]=packet.clock
   const own=this.me,oldKills=own.kills,oldAssists=own.assists,oldPoints=own.points,lastHold=this.holding
   this.time=time
-  this.score=this.team?[s1,s0]:[s0,s1]
+  this.score=this.opposite?[s1,s0]:[s0,s1]
   this.zone={x,y:0,z}
   this.zoneTime=zt
-  this.holding=(hold===1||hold===0)?hold^this.team:hold
+  this.holding=(hold===1||hold===0)?hold^this.opposite:hold
   this.killfeed=packet.kills.map(([a,b,head,t,back])=>({a:this.fromServer(a),b:this.fromServer(b),critical:!!head,t,backstab:!!back}))
   this.projectiles=packet.projectiles.map(([id,owner,x,y,z,vx,vy,vz,t])=>
    ({id,owner:this.fromServer(owner).id,x,y,z,vx,vy,vz,t}))
@@ -434,21 +466,30 @@ class Replica extends Session {
   for(const point of this.blasts)if(!last.some(p=>p.id===point.id))this.emit('blast',point)
   const threat=player[11]===-1?null:this.fromServer(player[11])
   this.threat=threat
-  this.killer=threat?.name||'Opponent'
+  this.killer=threat===own?'Your grenade':threat?.name||'Opponent'
   for(let id=0;id<10;id++){
    const a=this.fromServer(id)
+   if(!packet.players[id]){
+    a.human=false
+    a.vacant=!!(this.disabledBots & (1<<a.seat))
+    if(a.vacant){
+     a.hp=a.respawn=0
+     continue
+    }
+    a.name=a.botName
+   }
    const [x,y,z,yaw,pitch,vx,vy,vz,speed,hp,protect,respawn,damageAt,flashAt,kills,deaths,assists,streak,best,points,ground,duck,motion,motionLeft,bounced,slide,air,slideCooldown]=packet.actors[id]
    const spawn=hp>0 && (!a.hp||deaths!==a.deaths)
    const fell=!hp && a.hp>0,shot=flashAt>a.flashAt && time-flashAt<.32,hurt=damageAt>a.damageAt && time-damageAt<.35
    const dest={x,y,z,yaw,pitch,vx,vy,vz,grounded:!!ground,motion,motionLeft,bounced:!!bounced,slide,slideAir:!!air,slideCooldown}
    Object.assign(a,{hp,protect,respawn,damageAt,kills,deaths,assists,streak,best,points,duck})
-   if(!packet.players[id]){a.name=a.botName;a.human=false}
    if(a===own){
     this.reconcile(dest,player,spawn)
     if(hurt)this.emit('hurt')
     if(fell)this.emit('down')
    }else{
     a.kitSlot=packet.players[id]?.[1]??0
+    a.cooking=!!packet.players[id]?.[14]
     Object.assign(a,{speed,flashAt,vx,vy,vz,grounded:!!ground,motion,motionLeft,bounced:!!bounced,slide,slideAir:!!air,slideCooldown})
     if(fresh||spawn||!hp||dist(a,dest)>4)Object.assign(a,{x,y,z,yaw,aimPitch:pitch})
     this.pose[a.id]=dest
@@ -468,7 +509,7 @@ class Replica extends Session {
   let caption
   if(own.kills>oldKills){
    this.emit('kill',own.streak)
-   const hit=this.killfeed.find(e=>e.a===own)
+   const hit=this.killfeed.find(e=>e.a===own&&e.b!==own)
    caption=hit?(hit.backstab?'BACKSTAB  ':hit.critical?'HEADSHOT  ':'ELIMINATED  ')+hit.b.name.toUpperCase():'ELIMINATION'
   }else if(own.assists>oldAssists)caption='ASSIST'
   else if(own.points>oldPoints&&own.points%5===1)caption='ZONE HELD'
@@ -481,16 +522,25 @@ class Replica extends Session {
 
 export function createMatch(map,settings,effects,roster,selfId){
  const owner=selfId===0
+ // A connection ID remains constant when its player changes sides. The
+ // conversion to snapshot rows depends only on physical seats, so a guest
+ // leaving while others load cannot shift anyone else's actor.
+ if(!Array.isArray(roster)||!validSeats(roster,settings.disabledBots)||
+    roster.some(p=>!seat(p.id)||!validPair(p.slot,p.secondary??4)))throw Error('Invalid lobby roster')
  const local=roster.find(r=>r.id===selfId)
- if(!local||!roster.some(r=>r.id===0)||roster.length>10||new Set(roster.map(p=>p.id)).size!==roster.length||
-  roster.some(p=>!seat(p.id)||!validPair(p.slot,p.secondary??4)))throw Error('Invalid lobby roster')
+ const host=roster.find(r=>r.id===0)
+ if(!local||!host)throw Error('Invalid lobby roster')
+ const hostSeat=seatOf(host)
+ const rows=new Map(roster.map(p=>[p.id,relativeSeat(seatOf(p),hostSeat)]))
+ if(rows.size!==roster.length)throw Error('Invalid lobby roster')
+ const players=roster.map(p=>({...p,id:rows.get(p.id)}))
  const Game=owner?Authority:Replica
- const game=new Game(map,{...settings,slot:local.slot,secondary:local.secondary??4},effects||noop,roster,selfId)
+ const game=new Game(map,{...settings,slot:local.slot,secondary:local.secondary??4},effects||noop,players,hostSeat,rows.get(selfId))
  return {
   game,step:(dt,input)=>game.step(dt,input),
   input:owner?noop:()=>game.input(),snapshot:owner?()=>game.snapshot():noop,
-  receive:owner?(id,packet)=>game.receive(id,packet):noop,
+  receive:owner?(id,packet)=>game.receive(rows.get(id),packet):noop,
   apply:owner?noop:packet=>game.apply(packet),
-  drop:owner?id=>game.drop(id):noop
+  drop:owner?id=>game.drop(rows.get(id)):noop
  }
 }

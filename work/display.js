@@ -2,7 +2,7 @@ import * as T from 'three'
 import {makeOperative,pulseGeometry} from './ops.js'
 import {buildMap} from './maps.js'
 import {makeViewmodel} from './viewmodel.js'
-import {prep,clearView,RESPAWN} from './sim.js'
+import {prep,clearView,RESPAWN,GRENADE_FUSE} from './sim.js'
 import {drawHUD} from './hud.js'
 const {cos,sin,random,min,max,hypot}=Math
 export class FrameTiming{
@@ -146,6 +146,8 @@ export function display(canvas,hud,pref,mapId=pref.map??0){
  let cut=.41,travelFov=0,slideRoll=0
  const chargeGeo=pulseGeometry(),paint=new T.MeshBasicMaterial({vertexColors:true})
  const glow=new T.SpriteMaterial({map:flareMap(),transparent:true,blending:T.AdditiveBlending,depthWrite:false})
+ // A projectile may still be airborne when its owner respawns and throws again.
+ const maxCharges=20
  const wave=new T.RingGeometry(.942,1,16),charges=[],blasts=[]
  function floorAt(p){
   let floor=0
@@ -165,7 +167,7 @@ export function display(canvas,hud,pref,mapId=pref.map??0){
  function pulse(pt){
   let pool=blasts.find(b=>b.age>=.46)
   if(!pool){
-   if(blasts.length>=10)pool=blasts.reduce((a,b)=>a.age>b.age?a:b)
+   if(blasts.length>=maxCharges)pool=blasts.reduce((a,b)=>a.age>b.age?a:b)
    else{
     const spark=new T.Sprite(glow.clone())
     const ripple=new T.Mesh(wave,new T.MeshBasicMaterial({color:0xffcb69,transparent:true,depthWrite:false,side:T.DoubleSide}))
@@ -184,20 +186,22 @@ export function display(canvas,hud,pref,mapId=pref.map??0){
   }
  }
  function pulses(dt,list,eye){
-  const n=min(list.length,10)
+  const n=min(list.length,maxCharges)
   for(let i=0;i<max(n,charges.length);i++){
    const {body,spark,shadow}=charges[i]??=makeCharge(),p=i<n?list[i]:null
    const d=p?hypot(p.x-eye.x,p.y-eye.y,p.z-eye.z):0
    body.visible=spark.visible=shadow.visible=d>.39
    if(!body.visible)continue
    const floor=floorAt(p),size=min(1,(d-.39)*1.3),t=max(0,p.t)
-   const flash=.5+.5*cos(35*t-6*t*t)
+   // The pulse accelerates from one beat per second to five at detonation.
+   const urgency=1-t/GRENADE_FUSE
+   const flash=.5+.5*cos(2*Math.PI*t*(3+2*urgency))
    body.position.set(p.x,max(p.y,floor+.15),p.z)
    body.scale.setScalar(size)
    const spin=t*6*min(1,max(0,(p.y-floor-.15)*3))
    body.rotation.set(spin,-t*3,spin*.54)
    spark.position.copy(body.position)
-   spark.scale.setScalar(size*(.6+flash*(1.12-.33*t)))
+   spark.scale.setScalar(size*(.65+flash*(.42+.7*urgency)))
    shadow.position.set(p.x,floor+.015,p.z)
    shadow.scale.setScalar(.36*size/(1+(p.y-floor)*.36))
   }
@@ -252,6 +256,7 @@ export function display(canvas,hud,pref,mapId=pref.map??0){
   if(event==='swap'){cut=.41;view.select(a)}
   if(event==='slash'){cut=0;view.fire()}
   if(event==='botSlash')ops[a.id].slash()
+  if(event==='prime'){cut=.41;view.prime()}
   if(event==='toss')view.toss()
   if(event==='blast')pulse(a)
   if(event==='fire'){view.fire();spray(b,c?8:4,c?0xff6532:0xffc167)}
@@ -333,6 +338,7 @@ export function display(canvas,hud,pref,mapId=pref.map??0){
    renderer.clearDepth()
    view.render(renderer,{
     dt,time:game.time,speed:sliding?0:a.speed,sprint:game.sprint,aim:game.aim,reload:game.reloadProgress,
+    fuse:game.fuse,
     swayX:game.swayX,swayY:game.swayY,grounded:a.grounded,ammo:game.ammo[game.slot],
     motion:a.motion,motionLeft:a.motionLeft,shake:pref.shake,
     lateralSpeed:a.vx*cos(a.yaw)-a.vz*sin(a.yaw)

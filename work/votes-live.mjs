@@ -76,7 +76,7 @@ async function finish(players,round) {
   for (const p of players) {
     const {vote} = await p.state(round,'results')
     assert.deepEqual([vote.map,vote.mode,vote.ready,vote.total],[-1,-1,0,players.length])
-    assert.deepEqual(vote.maps,[0,0,0,0])
+    assert.deepEqual(vote.maps,Array(7).fill(0))
     assert.deepEqual(vote.modes,[0,0])
     assert(vote.remaining > 59000 && vote.remaining <= 60000)
   }
@@ -96,7 +96,7 @@ async function rematches() {
   assert.deepEqual([status.map,status.mode,status.ready],[3,-1,0])
   a.vote(1,1)
   status = (await b.state(1,'results',s=>s.vote.ready===1)).vote
-  assert.deepEqual([status.maps,status.modes,status.total],[[0,1,0,0],[0,2],2])
+  assert.deepEqual([status.maps,status.modes,status.total],[[0,1,0,0,0,0,0],[0,2],2])
   b.send('loadout',{slot:2,secondary:4})
   b.vote(1,1)
   const roster = await load(peers,2,1,1)
@@ -111,8 +111,8 @@ async function rematches() {
   b.send('leave')
   await load([a],3,2,0)
   await finish([a],3)
-  a.vote(3,1)
-  await load([a],4,3,1)
+  a.vote(6,1)
+  await load([a],4,6,1)
   console.log('Human-only counts, partial votes, changed selections, loadout, guest departure and three immediate rematches passed')
 }
 
@@ -124,7 +124,7 @@ async function majority() {
   await a.state(1,'results',s=>s.vote.ready===1)
   d.send('leave')
   const {vote} = await a.state(1,'results',s=>s.vote.total===3)
-  assert.deepEqual([vote.maps,vote.modes,vote.ready],[[0,0,0,0],[0,0],0])
+  assert.deepEqual([vote.maps,vote.modes,vote.ready],[Array(7).fill(0),[0,0],0])
   a.vote(0,0)
   b.vote(0,1)
   c.vote(3,1)
@@ -134,7 +134,7 @@ async function majority() {
 
 async function timeout(partial) {
   const name = partial ? 'Partial' : 'Abstain'
-  const peers = await start(name,2,3,0)
+  const peers = await start(name,2,6,0)
   const startedAt = await finish(peers,1)
   if (partial) {
     peers[0].vote(2,-1)

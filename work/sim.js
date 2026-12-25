@@ -1,6 +1,8 @@
 import {R,inside,dist,chooseLane,wallRun} from './navigation.js'
 export {dist,prep} from './navigation.js'
 export const RESPAWN=4,KNIFE=7
+export const GRENADE_FUSE=5
+const FUSE_EPSILON=1e-8
 export const kits=[
  {name:'VOLT-7',desc:'Balanced auto',size:30,power:28,rate:10,load:1.55,zoom:.69,spread:.005,kick:.013},
  {name:'RIFT-9',desc:'Rapid fire',size:36,power:21,rate:14,load:1.35,zoom:.76,spread:.009,kick:.011},
@@ -53,9 +55,18 @@ export function clearView(walls,a,b,off=1.5){
  const dx=b.x-a.x,dz=b.z-a.z,dy=b.y+off-a.y
  return ray(walls,a,vec(dx,dz,dy),1)>=1
 }
+// Share the blast footprint with the HUD so cover also shields the warning.
+export function grenadeDamage(walls,p,b){
+ const d=hypot(b.x-p.x,b.z-p.z,b.y+1-p.y)
+ if(d>=6.5||!clearView(walls,p,b,1))return 0
+ return Math.ceil(125*min(1,(6.5-d)/5))
+}
 export class Session{
- constructor(map,settings,emit=()=>{}){
+ constructor(map,settings,emit=()=>{},firstSeat=settings.team===1?5:0){
   this.map=map;this.emit=emit;this.mode=settings.mode;this.level=settings.level
+  this.team=Number(firstSeat>=5)
+  this.disabledBots=settings.disabledBots===undefined?0:settings.disabledBots
+  if(!Number.isInteger(this.disabledBots)||this.disabledBots<0||this.disabledBots>1023)throw Error('Invalid bot settings')
   this.time=0;this.length=this.mode?300:240;this.goal=goals[this.mode];this.score=[0,0];this.end=false
   this.zones=map.zones?.length?map.zones:pierZones
   this.zone=this.zones[0];this.zoneTime=30;this.holding=-1;this.pointTimer=0
@@ -68,11 +79,16 @@ export class Session{
   this.projectiles=[];this.blasts=[];this.tossCount=0;this.editing=false
   this.slot=this.primary;this.xp=0;this.actors=[];this.pitch=0;this.aim=0;this.swayX=0;this.swayY=0
   this.killfeed=[];this.alerts=[]
+  // Actors are always indexed from the local player's perspective. Physical
+  // seats determine the spawn, route and bot setting regardless of camera.
   for(let i=0;i<10;i++){
-   const b={id:i,team:i<5?0:1,name:names[i],kills:0,deaths:0,assists:0,best:0,points:0}
+   const team=Number(i>=5),seat=5*(team^this.team)+(i+firstSeat)%5
+   const b={id:i,team,seat,name:names[i],kills:0,deaths:0,assists:0,best:0,points:0}
    this.actors.push(b)
    if(!i)this.me=b
    this.spawn(b,true)
+   b.vacant=b!==this.me && !!(this.disabledBots & (1<<seat))
+   if(b.vacant)b.hp=0
   }
  }
  get kit(){return kits[this.slot]}
@@ -83,11 +99,12 @@ export class Session{
  get left(){return max(0,this.length-this.time)}
  get reloadProgress(){return this.load>0?1-this.load/this.kit.load:0}
  spawn(a,first){
-  const pts=this.map.spawns[a.team]
-  let place=pts[a.id%5]
+  const side=Number(a.seat>=5),index=a.seat%5
+  const pts=this.map.spawns[side]
+  let place=pts[index]
   if(first&&pts.length>=9){
-   if(a.id%5===1)place=pts[7]
-   if(a.id%5===2)place=pts[8]
+   if(index===1)place=pts[7]
+   if(index===2)place=pts[8]
   }
   if(!first){
    let best=-Infinity
@@ -102,12 +119,12 @@ export class Session{
     if(quality>best){best=quality;place=p}
    }
   }
-  Object.assign(a,{...place,y:0,yaw:(a.team?PI:0)+(first?0:Math.sign(place.x)*(a.team?-.32:.32)),aimPitch:0,hp:100,streak:0,backstab:false,kitSlot:0,
+  Object.assign(a,{...place,y:0,yaw:(side?PI:0)+(first?0:Math.sign(place.x)*(side?-.32:.32)),aimPitch:0,hp:100,streak:0,backstab:false,kitSlot:0,
    slide:0,slideCooldown:0,slideAir:false,
    vx:0,vz:0,vy:0,speed:0,grounded:true,motion:0,motionLeft:0,bounced:false,protect:first?1.1:1.8,damageAt:-100,flashAt:-100,tag:-100,think:random()*.1,delay:.35,burst:0,route:0,goal:null,target:null,side:random()<.5?1:-1,shift:0,respawn:0,point:null,hunt:null,lane:null,leap:null,agileAt:0,scanAt:0})
   if(a===this.me){
    this.slot=this.primary;a.kitSlot=this.slot
-   this.grenades=1;this.editing=false;this.pressHeld=false
+   this.grenades=1;this.fuse=0;this.editing=false;this.pressHeld=false
    this.forward=this.strafe=0
    this.ammo=kits.map((k,i)=>i===this.primary||i===this.secondary?k.size:0);this.cool=0;this.load=0;this.pitch=0;this.kick=0;this.aim=0;this.stepCycle=0;this.foot=0
    this.bob=0;this.crouch=0;this.duckHeld=false;this.sprint=false;this.hitAt=-100;this.killAt=-100;this.threat=null;this.alerts.length=0;this.tap=0
@@ -136,14 +153,14 @@ export class Session{
   return true
  }
  select(index){
-  if(!this.me.hp||this.end||index===this.slot||
+  if(!this.me.hp||this.end||this.fuse||index===this.slot||
      (index!==this.primary&&index!==this.secondary&&index!==KNIFE))return false
   this.slot=index;this.me.kitSlot=index;this.load=0;this.cool=max(this.cool,.24);this.aim=0
   this.tap=0;this.emit('swap',index)
   return true
  }
  reload(){
-  if(!this.me.hp||this.slot===KNIFE||this.load>0||this.ammo[this.slot]===this.kit.size)return
+  if(!this.me.hp||this.fuse||this.slot===KNIFE||this.load>0||this.ammo[this.slot]===this.kit.size)return
   this.load=this.kit.load;this.emit('reload',this.load)
  }
  // Sweep the player's footprint forward. The first face must be low
@@ -303,18 +320,18 @@ export class Session{
    this.load-=dt
    if(this.load<=0){this.load=0;this.ammo[this.slot]=this.kit.size}
   }
-  const melee=this.slot===KNIFE
-  const fire=this.tap>0||input.fire&&(!this.kit.single||!this.pressHeld)
+  const melee=this.slot===KNIFE&&!this.fuse
+  const fire=!this.fuse&&(this.tap>0||input.fire&&(!this.kit.single||!this.pressHeld))
   this.pressHeld=!!input.fire
   this.tap-=dt
-  this.aim=ease(this.aim,input.aim&&!melee&&!this.load?1:0,19,dt)
+  this.aim=ease(this.aim,input.aim&&!melee&&!this.load&&!this.fuse?1:0,19,dt)
   if(input.crouch&&!this.duckHeld)this.startSlide(input)
   this.duckHeld=!!input.crouch
   a.slideCooldown=max(0,a.slideCooldown-dt)
   const sliding=a.slide>0
   const tuck=vault?.77*sin(PI*a.motionLeft/VAULT):0
   this.crouch=ease(this.crouch,input.crouch||sliding?1:tuck,15,dt)
-  this.sprint=!!(input.run&&input.forward>.05&&!input.crouch&&(!input.aim||melee)&&!fire&&!sliding)
+  this.sprint=!!(input.run&&input.forward>.05&&!input.crouch&&(!input.aim||melee||this.fuse)&&!fire&&!sliding)
   const speed=(melee?1.2:1)*(this.sprint?9:input.crouch?3.5:6.25)*(1-.4*this.aim)/max(1,hypot(input.right,input.forward))
   const x=(input.right*cos(a.yaw)-input.forward*sin(a.yaw))*speed,z=(-input.right*sin(a.yaw)-input.forward*cos(a.yaw))*speed
   this.moveBody(a,dt,x,z,20)
@@ -324,7 +341,9 @@ export class Session{
    this.foot-=a.speed*dt
    if(this.foot<=0){this.foot=2.75;this.emit('step')}
   }
-  if(!this.load&&this.cool<=0){
+  if(this.fuse){
+   this.tickFuse(dt)
+  }else if(!this.load&&this.cool<=0){
    if(!melee&&!this.ammo[this.slot])this.reload()
    else if(fire){this.tap=0;this.shoot()}
   }
@@ -352,7 +371,7 @@ export class Session{
  }
  shoot(){
   const me=this.me,s=this.slot,k=this.kit
-  if(!me.hp||this.end||this.load>0||(s!==KNIFE&&!this.ammo[s]))return false
+  if(!me.hp||this.end||this.fuse||this.load>0||(s!==KNIFE&&!this.ammo[s]))return false
   me.protect=0;this.cool=1/k.rate+min(0,this.cool)
   if(s===KNIFE){this.slash();return true}
   me.flashAt=this.time;this.ammo[s]--
@@ -400,41 +419,70 @@ export class Session{
   target.backstab=behind
   this.impact(target,behind?target.hp:this.kit.power)
  }
- toss(){
+ // Pulling the pin spends the charge. Its one clock follows it from the
+ // hand to the field, including if the carrier is eliminated mid-throw.
+ prime(){
   const m=this.me
   if(!m.hp||!this.grenades||this.end)return false
   this.grenades=0;this.tossCount++;this.tap=0;m.protect=0
-  this.load=0;this.cool=max(this.cool,.38)
-  this.emit('toss',this.slot)
-  if(!this.predicting){
-   const f=this.direction
-   this.projectiles.push({...this.eye,id:m.id+10*this.tossCount,owner:m.id,
-    vx:14*f.x,vy:14*f.y+4,vz:14*f.z,t:1.65})
+  this.load=0;this.aim=0;this.fuse=GRENADE_FUSE
+  this.nextFuseTick=GRENADE_FUSE-1
+  this.emit('prime')
+  return true
+ }
+ tickFuse(dt){
+  this.fuse-=dt
+  if(this.fuse<=FUSE_EPSILON){
+   // Only the host decides whether a last-moment release made it in time.
+   if(this.predicting)this.fuse=FUSE_EPSILON
+   else this.launchGrenade(0,0,0,0)
+  }else if(this.fuse<=this.nextFuseTick+FUSE_EPSILON){
+   // Network corrections can cross a second boundary more than once.
+   this.nextFuseTick=Math.ceil(this.fuse-FUSE_EPSILON)-1
+   this.emit('fuseTick')
   }
+ }
+ launchGrenade(vx,vy,vz,t){
+  this.fuse=0
+  if(this.predicting)return
+  const owner=this.me.id
+  this.projectiles.push({...this.eye,id:owner+10*this.tossCount,owner,vx,vy,vz,t})
+ }
+ dropGrenade(){
+  if(this.fuse)this.launchGrenade(0,0,0,this.fuse)
+ }
+ toss(){
+  const m=this.me
+  // A tap may start and finish between two input packets.
+  if(!m.hp||this.end||(!this.fuse&&!this.prime()))return false
+  const f=this.direction
+  this.launchGrenade(21*f.x+.55*m.vx,21*f.y+3.5+.55*m.vy,21*f.z+.55*m.vz,this.fuse)
+  this.tap=0;this.cool=max(this.cool,.38)
+  this.emit('toss',this.slot)
   return true
  }
  fly(dt){
   const {walls,bounds}=this.map,r=.115
   for(let i=this.projectiles.length-1;i>=0;i--){
-   const p=this.projectiles[i]
-   p.vy-=19*dt
+   const p=this.projectiles[i],step=min(dt,p.t)
+   p.vy-=19*step
    // Resolve each axis separately to bounce against the deck, crates and rails.
-   let x=p.x+p.vx*dt,z=p.z+p.vz*dt
+   let x=p.x+p.vx*step,z=p.z+p.vz*step
    if(abs(x)>bounds.x-r||walls.some(w=>p.y-r<w.h&&inside(w,x,p.z,r)))p.vx*=-.52
    else p.x=x
    if(abs(z)>bounds.z-r||walls.some(w=>p.y-r<w.h&&inside(w,p.x,z,r)))p.vz*=-.52
    else p.z=z
    let top=0
    for(const w of walls)if(inside(w,p.x,p.z,r))top=max(top,w.h)
-   p.y+=p.vy*dt
+   p.y+=p.vy*step
    if(p.y<top+r){
     p.y=top+r
     p.vy=p.vy< -1.2?-p.vy*.42:0
-    const drag=p.vy?.66:Math.exp(-6*dt)
+    const drag=p.vy?.66:Math.exp(-6*step)
     p.vx*=drag;p.vz*=drag
    }
    p.t-=dt
-   if(p.t>0)continue
+   if(p.t>FUSE_EPSILON)continue
    this.projectiles.splice(i,1)
    const burst={id:p.id,x:p.x,y:p.y,z:p.z}
    this.blasts.push(burst)
@@ -442,11 +490,10 @@ export class Session{
    this.emit('blast',burst)
    const owner=this.actors[p.owner]
    for(const b of this.actors){
-    if(!b.hp||owner.team===b.team||b.protect>0||this.score[owner.team]>=this.goal)continue
-    const d=hypot(b.x-p.x,b.z-p.z,b.y+1-p.y)
-    if(d>=6.5||!clearView(walls,p,b,1))continue
-    const damage=Math.ceil(125*min(1,(6.5-d)/5))
-    if(owner===this.me)this.impact(b,damage)
+    if(!b.hp||(owner!==b&&owner.team===b.team)||b.protect>0||this.score[owner.team]>=this.goal)continue
+    const damage=grenadeDamage(walls,p,b)
+    if(!damage)continue
+    if(owner===this.me&&owner!==b)this.impact(b,damage)
     else this.damage(b,owner,damage)
    }
   }
@@ -462,16 +509,21 @@ export class Session{
   if(a===this.me){this.threat=by;this.emit('hurt')}
   else this.emit('flash',a)
   if(a.hp)return
+  if(a===this.me)this.dropGrenade()
   a.slide=a.slideCooldown=0;a.slideAir=false
   this.emit('eliminate',a)
-  a.respawn=RESPAWN;a.deaths++;by.kills++;by.streak++;by.best=max(by.best,by.streak)
+  a.respawn=RESPAWN;a.deaths++
+  if(a!==by){
+   by.kills++;by.streak++;by.best=max(by.best,by.streak)
+   if(!this.mode)this.score[by.team]++
+  }
   this.killfeed.unshift({a:by,b:a,t:this.time,critical,backstab:!!a.backstab})
   this.killfeed.length=min(this.killfeed.length,4)
-  if(!this.mode)this.score[by.team]++
-  if(a===this.me){this.emit('down');this.killer=by.name}
+  if(a===this.me){this.killer=by===a?'Your grenade':by.name;this.emit('down')}
   this.credit(a,by,critical,a.tag)
  }
  credit(a,by,critical,tag){
+  if(a===by)return
   if(by===this.me){
    this.killAt=this.time;this.earn(critical?125:100,(a.backstab?'BACKSTAB  ':critical?'HEADSHOT  ':'ELIMINATED  ')+a.name.toUpperCase())
    this.emit('kill',by.streak)
@@ -566,7 +618,7 @@ export class Session{
   let x=0,z=0,face=a.yaw,pitch=0
   const b=a.target&&a.target.hp?a.target:null
   const inZone=this.mode&&dist(a,this.zone)<3.35
-  const rush=this.mode&&!inZone&&a.id%5!==4
+  const rush=this.mode&&!inZone&&a.seat%5!==4
   if(b){
    const dx=b.x-a.x,dz=b.z-a.z,d=max(.01,hypot(dx,dz))
    face=atan2(-dx,-dz)
@@ -599,8 +651,8 @@ export class Session{
     }
     destination=a.point
    }else if(this.time<this.openingTime&&abs(a.z)>6){
-    const routes=this.opening[a.team]
-    destination=routes[(a.id%5)%routes.length]
+    const routes=this.opening[Number(a.seat>=5)]
+    destination=routes[(a.seat%5)%routes.length]
    }else destination=a.hunt||this.zones[0]
    if(!a.goal||dist(a,a.goal)<.27||a.route<=0){
     a.goal=this.map.next(a,destination);a.route=.23+random()*.17
@@ -645,6 +697,7 @@ export class Session{
   if(this.end)return
   this.time+=dt
   for(const a of this.actors){
+   if(a.vacant)continue
    if(!a.hp){
     a.respawn=max(0,a.respawn-dt)
     if(!a.respawn&&!this.holdRespawn(a))this.spawn(a,false)

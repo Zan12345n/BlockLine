@@ -1,4 +1,5 @@
 import {hostCode,joinCode,parseCode} from './code-play.js'
+import {teamEditor,validSeats} from './teams.js'
 import {icon} from './icons.js'
 import {mapName,pickMap} from './map-info.js'
 import {modes} from './sim.js'
@@ -40,7 +41,7 @@ export function makeNetwork({pref,open,home,notice,prepare,begin,frame,drop,ende
  let nickname='Rookie'+Math.floor(1000+Math.random()*9000)
  try{nickname=clean(localStorage.getItem('blockline-player'))||nickname}catch{}
  if(redirected)nickname=clean(invite.get('guest')).slice(0,14)||nickname
- let connection=0,codeRoom=null,codeStatus=null
+ let connection=0,codeRoom=null,codeStatus=null,pendingBots=null
  const standalone=location.protocol==='file:'||(!viaInvite&&location.pathname.endsWith('/Blockline.html'))
  let title='',lastSuggested='',q='',lastList='',shareIndex=0,previous='',pending=false
  const host=()=>state?.self===0
@@ -86,7 +87,7 @@ export function makeNetwork({pref,open,home,notice,prepare,begin,frame,drop,ende
  function disconnect(){
   stopCode()
   const old=ws
-  ws=null;state=null;pending=false
+  ws=null;state=null;pending=false;pendingBots=null
   clearInterval(refreshTimer);clearTimeout(waitTimer);screen='';tick++
   if(old){
    if(old.readyState===1)old.send('{"type":"leave"}')
@@ -270,18 +271,29 @@ export function makeNetwork({pref,open,home,notice,prepare,begin,frame,drop,ende
    connect({type:'join',id:r.id,name:nickname,slot:pref.slot,secondary:pref.secondary})
   }
  }
- function waiting(){
-  const {room:r,roster,self}=state
-  let body='<div class="roomstrip tile'+(Number.isInteger(r.map)?r.map:0)+'"><div><span class="roomName">'+clean(r.name)+'</span><div class="smallprint">'+mapName(r.map)+' · '+modes[r.mode]+' · '+levelNames[r.level]+'</div></div>'+count(roster.length)+'</div><div class="teams">'
-  for(let team=0;team<2;team++){
-   body+='<section class="'+(team===Number(self>=5)?'ally':'foe')+'"><h3>'+(team?'Bravo':'Alpha')+'</h3>'
-   for(let i=team*5;i<team*5+5;i++){
-    const player=roster.find(p=>p.id===i)
-    body+=player?'<div class="seat">'+(!i?icon('crown'):'')+'<span>'+clean(player.name)+'</span>'+(i===self?'<small>YOU</small>':'')+'</div>':'<div class="seat open">Open slot</div>'
-   }
-   body+='</section>'
+ function lobbyTeams(){
+  // Legacy hosts lack seat controls and may reject unknown guest commands.
+  const editable=state.disabledBots!==undefined
+  function request(command){
+   if(ws?.readyState!==1||state.room.phase!=='waiting')return false
+   ws.send(JSON.stringify({...command,round:state.round}))
+   return true
   }
-  body+='</div>'
+  function changeBots(disabledBots){
+   if(!request({type:'bots',disabledBots}))return
+   // Only the host edits bots. Include rapid edits in the next mask even
+   // while the preceding room update is still in flight.
+   pendingBots=disabledBots
+   lobbyTeams()
+  }
+  teamEditor(el('lineup'),{...state,disabledBots:pendingBots??state.disabledBots},
+   editable?team=>request({type:'team',team}):null,editable&&host()?changeBots:null)
+ }
+ function waiting(){
+  const {room:r,roster}=state
+  const focus=screen==='room'?document.activeElement?.id:null
+  const scroll=screen==='room'?el('panel').scrollTop:0
+  let body='<div class="roomstrip tile'+(Number.isInteger(r.map)?r.map:0)+'"><div><span class="roomName">'+clean(r.name)+'</span><div class="smallprint">'+mapName(r.map)+' · '+modes[r.mode]+' · '+levelNames[r.level]+'</div></div>'+count(roster.length)+'</div><div id="lineup"></div>'
   const addresses=host()&&!info.preview&&!state.internet?(info.addresses||[]):[]
   const inviteURLs=addresses.map(s=>s+'/#room='+r.id)
   const link=state.link
@@ -318,10 +330,13 @@ export function makeNetwork({pref,open,home,notice,prepare,begin,frame,drop,ende
    }else if(inviteURLs.length){
     body+='<label for="address">Share with players on your network</label><div class="shareRow">'+(inviteURLs.length===1?'<input type="text" readonly id="address" value="'+inviteURLs[0]+'">':'<select id="address">'+inviteURLs.map((s,i)=>'<option '+(i===shareIndex?'selected':'')+'>'+s+'</option>').join('')+'</select>')+'<button class="shareCopy" id="copyLink">'+icon('copy')+'Copy link</button></div>'
    }else body+='<p class="hint">No LAN address detected. Connect this computer to your network, then relaunch Blockline to invite other devices.</p>'
-   body+='<p class="netStatus">Join before the match starts · Bots fill open slots</p>'
+   body+='<p class="netStatus">Players can take a bot’s place or join an empty slot</p>'
   }else body+='<p class="netStatus">Waiting for '+clean(r.host)+' to start the match</p>'
   show('room','Lobby',body,(host()?btn('startMatch','Start Match','play'):'')+btn('exitRoom',host()?'Close lobby':'Leave lobby','',true))
   el('panel').classList.add('roomPanel')
+  lobbyTeams()
+  el('panel').scrollTop=scroll
+  if(focus)el(focus)?.focus({preventScroll:true})
   if(host()){
    if(state.internet){
     el('startMatch').disabled=!ready
@@ -437,6 +452,8 @@ export function makeNetwork({pref,open,home,notice,prepare,begin,frame,drop,ende
      return
     }
     clearTimeout(waitTimer);pending=false
+    if(!Array.isArray(msg.roster)||!validSeats(msg.roster,msg.disabledBots))return fail('Invalid team settings. Check that everyone has the latest build.')
+    if(msg.disabledBots===pendingBots)pendingBots=null
     const prev=state
     state=msg
     if(host()&&msg.link?.state==='code'){

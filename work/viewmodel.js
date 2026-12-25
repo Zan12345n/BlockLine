@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {GRENADE_FUSE} from './sim.js';
 
 // The arcade models live in a separate camera so they can be animated
 // independently of the world FOV. Static parts are batched by finish.
@@ -423,9 +424,7 @@ export function makeViewmodel(software=false) {
     finish();
     return {ey:0,nose:0,setCharge(){}};
   }
-  function arm(parent,isLeft) {
-    const {block:b,glow:g,finish} = batch(parent);
-    // Chunky padded fingers, wrist band and two-tone team sleeves.
+  function fist(b) {
     b(rubber,0,0,0,13.6,13,17,2);
     b(ink,-2,1,1,11,12.5,13,1.45);
     for (let i=0; i<4; i++) {
@@ -436,6 +435,16 @@ export function makeViewmodel(software=false) {
     b(ink,-5.43,5.7,2.3,6.67,5.5,7.3,1.25,-.11,.16,-.12);
     b(slate,-5.57,8.02,2.64,4.83,1.4,4.31,.32,-.11,.16,-.12);
     b(edge,-5.2,7.89,-1.76,3.81,.58,1.45,.22,-.11,.16,-.12);
+  }
+  function arm(parent,isLeft,closed=true) {
+    const {block:b,glow:g,finish} = batch(parent);
+    // Chunky padded fingers, wrist band and two-tone team sleeves.
+    if(closed)fist(b);
+    else {
+      b(rubber,0,1.1,0,12.4,13.2,17.4,2);
+      b(ink,0,5.43,.2,12.24,5.88,12.6,1.55);
+      b(slate,0,8.35,1.1,8.21,1.36,8.28,.53);
+    }
     b(edge,0,-.6,10,14.4,14.3,9,1.24);
     b(navy,0,-.6,36,17.2,17.2,45,1.63);
     b(ink,0,-.6,16,18.55,18.7,7.8,1.27);
@@ -500,7 +509,64 @@ export function makeViewmodel(software=false) {
     map:new THREE.CanvasTexture(canvas),blending:THREE.AdditiveBlending,depthWrite:false,depthTest:false
   }));
   rig.add(halo);
-  const throwTarget=new THREE.Vector3();
+  // The fuse cube has the same orange armour and bright waist as the world
+  // projectile. Its five charge segments count down with the simulation.
+  const frag=new THREE.Group();
+  scene.add(frag);
+  const shell=batch(frag), bars=[];
+  shell.block(edge,0,0,0,14.2,14.8,14.2,3.2);
+  for(const s of [-1,1]){
+    shell.block(red,0,s*3.86,0,14.6,4.27,14.6,1.56);
+    shell.block(orange,0,s*3.76,0,14.86,3.67,14.86,1.28);
+    shell.block(slate,0,s*6.63,0,11.58,1.65,11.58,.65);
+    shell.block(steel,s*4.04,3.8,7.44,.45,1.14,.2,.08);
+  }
+  shell.glow(0xffde77,0,0,0,14.32,.93,14.32);
+  shell.block(rubber,0,3.75,7.44,6.64,2.38,.47,.23);
+  for(let i=0;i<5;i++)bars.push(shell.glow(ice,1.16*(i-2),3.75,7.7,.84,1.49,.14));
+  shell.block(ink,0,8.06,0,8.12,2.44,7.32,.83);
+  shell.block(slateHi,1.47,9.33,0,9.04,.98,3.9,.37);
+  shell.block(steel,6.43,6.6,0,1.25,7.3,3.72,.44,0,0,.33);
+  shell.block(ink,-2,8.46,3.45,3.29,2.27,1.19,.41);
+  shell.glow(0xffb133,-2,8.46,4.11,1.56,.63,.24);
+  const grenade=shell.finish(),fuseGauge=gauge(grenade,bars);
+
+  // The left glove hooks the ring. Both travel with the pin until the
+  // off-hand drops out of frame. The right hand keeps its grip underneath.
+  const pinParts=batch(frag);
+  pinParts.rim(alloy,0,0,0,2.54,.56,.63,12);
+  pinParts.block(steel,5.3,0,0,5.8,.59,.65,.17);
+  pinParts.block(orange,2.84,0,0,1.41,1.47,1.26,.34);
+  pinParts.block(slate,-4.76,.11,1.49,8.36,2.5,2.19,.71,0,.21);
+  pinParts.block(ink,-1.61,.12,-.14,2.44,2.71,3.93,.74);
+  const pin=pinParts.finish(),offHand=arm(pin,true);
+  offHand.scale.setScalar(.71);
+  offHand.position.set(-11,-3,1);
+  offHand.rotation.set(.64,-1.03,-.2,'YXZ');
+  const grip=arm(frag,false,false);
+  grip.position.set(9,-6,-2);
+  grip.rotation.set(.62,.67,.1,'YXZ');
+  grip.scale.setScalar(.88);
+  const palm=batch(frag);
+  palm.block(ink,0,0,0,5.9,8.8,6.69,1.41,0,0,-.55);
+  palm.block(slate,-1.58,2.1,2.29,5.56,3.91,3.85,.94,0,.12,-.44);
+  palm.block(rubber,-3.89,3.23,2.58,3.6,3.41,3.52,.88,0,.15,-.43);
+  const thumb=palm.finish();
+  thumb.position.set(7.15,-3.56,5.63);
+  const fingers=batch(frag);
+  for(let i=0;i<4;i++)fingers.block(rubber,-5.45,4.5-3.1*i,0,14.18,2.99,3.12,.64);
+  const knuckles=fingers.finish();
+  const curled=batch(knuckles);
+  for(let i=0;i<4;i++){
+    const y=4.5-3.1*i;
+    curled.block(i<2?slate:ink,-.68,y,2.59,3.49,2.92,6.24,.7,0,-.19);
+    curled.block(rubber,-1.02,y,6.92-i*.35,3.25,2.82,4.38-i*.68,.61,0,.11);
+  }
+  const tips=curled.finish();
+  knuckles.position.set(5,-3,-7.59);
+  tips.position.x=-12;
+  const throwDuration=.38;
+  let raised=0, pull=0;
   let slash=0, throwTime=0;
   let active=0, flash=0, kick=0, roll=0, phase=0, step=0, run=0, draw=0;
   let wasGrounded=true, jump=0, land=0, model=models[0];
@@ -510,10 +576,11 @@ export function makeViewmodel(software=false) {
     active=index;
     model=models[index];
     model.parent.visible=true;
-    kick=roll=flash=slash=throwTime=0;
+    clearActions();
     draw=1;
   }
-  function toss() {throwTime=.42;}
+  function clearActions() {kick=roll=flash=slash=throwTime=raised=pull=0;}
+  function toss() {throwTime=throwDuration;}
   function fire() {
     if(active===7){slash=.41;return;}
     flash=1;
@@ -621,13 +688,36 @@ export function makeViewmodel(software=false) {
       left.position.set(-48*turn-3*cut,-17+stride*3,-25-5*stride);
       left.rotation.set(.5,-.39,.38,'YXZ');
     }
-    if(throwTime>0){
-      const t=1-throwTime/.42;
-      const reach=sin(PI*smooth(t,0,.94));
-      rig.position.y-=reach*4;
-      left.position.lerp(throwTarget.set(-34*turn-3-(knife?.85*lower:0),10,-49),reach);
-      left.rotation.x-=.39*reach;
-      left.rotation.z+=.56*reach;
+    const cooking=params.fuse>0;
+    frag.visible=cooking||throwTime>0;
+    if(frag.visible){
+      // Do not defer the actual release until an animation frame. A tap
+      // with no intervening render still plays the open-hand follow-through.
+      const age=GRENADE_FUSE-params.fuse, elapsed=throwDuration-throwTime;
+      if(cooking){
+        raised=smooth(age,0,.16);
+        pull=smooth(age,.17,.4);
+      }
+      const ready=cooking?raised:lerp(raised,1,smooth(elapsed,0,.09));
+      const release=cooking?0:smooth(elapsed,0,.12);
+      const cocked=pull*(1-release);
+      const follow=cooking?0:smooth(elapsed,.13,throwDuration);
+      const thrust=release*(1-follow);
+      rig.position.y-=150*ready*(1-follow);
+      frag.position.set(
+        (21-9*thrust+4*cocked)*turn-swayX+.67*bob*sin(phase),
+        -16+idle-bob*bounce*.56+(ready-1)*31+4*thrust-48*follow+1.25*cocked-jump+swayY,
+        -60-23*thrust+8*follow
+      );
+      frag.rotation.set(.19-.22*thrust,.12-.25*thrust,.16+.04*cocked-.35*release,'YXZ');
+      grenade.visible=cooking;
+      pin.visible=cooking&&age<.46;
+      pin.position.set(-9-31*pull,8.51+sin(PI*pull)*4-37*pull*pull,2.12+9*pull);
+      pin.rotation.z=.87*pull;
+      knuckles.rotation.set(.23*release,-1.05*release,-.4*release,'YXZ');
+      tips.rotation.y=-1.31*release;
+      thumb.rotation.y=-.83*release;
+      if(cooking)fuseGauge(params.fuse/GRENADE_FUSE);
     }
     slash=Math.max(0,slash-dt);
     throwTime=Math.max(0,throwTime-dt);
@@ -646,5 +736,5 @@ export function makeViewmodel(software=false) {
     land*=exp(-dt*13);
     draw=Math.max(0,draw-dt*3.3);
   }
-  return {render,select,fire,toss};
+  return {render,select,fire,prime:clearActions,toss};
 }

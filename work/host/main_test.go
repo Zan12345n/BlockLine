@@ -15,15 +15,16 @@ import (
 )
 
 type testPacket struct {
-	Type    string
-	Message string
-	Room    Listing
-	Vote    *voteStatus
-	Roster  []Player
-	Self    int
-	Round   int
-	ID      int
-	Data    json.RawMessage
+	Type         string
+	Message      string
+	Room         Listing
+	Vote         *voteStatus
+	Roster       []Player
+	DisabledBots *int
+	Self         int
+	Round        int
+	ID           int
+	Data         json.RawMessage
 }
 
 func testHost(t *testing.T) *httptest.Server {
@@ -122,6 +123,63 @@ func joinRoom(t *testing.T, c *websocket.Conn, r Listing, name string) {
 	t.Helper()
 	sendMsg(t, c, Message{Type: "join", ID: r.ID, Name: name, Slot: 2})
 }
+func TestLobbyTeamsAndBots(t *testing.T) {
+	s := testHost(t)
+	host, guest := testClient(t, s, false), testClient(t, s, true)
+	room := createRoom(t, host, "Duel")
+	alpha, bravo, all := 0, 1, 1023
+	check := func(c *websocket.Conn, self, disabled int, seats ...int) {
+		t.Helper()
+		p := checkRoom(t, c, "waiting", 0, len(seats))
+		if p.Self != self || p.DisabledBots == nil || *p.DisabledBots != disabled {
+			t.Fatalf("wrong player ID or bot settings %+v", p)
+		}
+		for i, seat := range seats {
+			if p.Roster[i].ID != idOrder[i] || p.Roster[i].Seat == nil || *p.Roster[i].Seat != seat {
+				t.Fatalf("expected seat %d for player %d, received %+v", seat, idOrder[i], p.Roster[i])
+			}
+		}
+	}
+	// Malformed requests and updates for a different round must be ignored.
+	for _, invalid := range []int{-1, 1024} {
+		sendMsg(t, host, Message{Type: "bots", DisabledBots: &invalid})
+		sendMsg(t, host, Message{Type: "team", Team: &invalid})
+	}
+	sendMsg(t, host, Message{Type: "team", Team: &bravo, Round: 1})
+	sendMsg(t, host, Message{Type: "bots", DisabledBots: &all})
+	check(host, 0, all, 0)
+	sendMsg(t, host, Message{Type: "bots"})
+	sendMsg(t, host, Message{Type: "team", Team: &bravo})
+	check(host, 0, all, 5)
+
+	// The guest gets Alpha's first seat, not the host's privileges.
+	joinRoom(t, guest, room, "Guest")
+	check(host, 0, all, 5, 0)
+	check(guest, 5, all, 5, 0)
+	sendMsg(t, guest, Message{Type: "bots", DisabledBots: &alpha})
+	sendMsg(t, guest, Message{Type: "start"})
+	sendMsg(t, guest, Message{Type: "team", Team: &bravo})
+	check(host, 0, all, 5, 6)
+	check(guest, 5, all, 5, 6)
+	sendMsg(t, guest, Message{Type: "team"})
+	sendMsg(t, guest, Message{Type: "leave"})
+	check(host, 0, all, 5)
+
+	// Re-enable a single bot, then verify the settings lock at start.
+	partial := all &^ (1 << 6)
+	sendMsg(t, host, Message{Type: "bots", DisabledBots: &partial})
+	check(host, 0, partial, 5)
+	sendMsg(t, host, Message{Type: "start"})
+	checkRoom(t, host, "loading", 1, 1)
+	sendMsg(t, host, Message{Type: "team", Team: &alpha, Round: 1})
+	sendMsg(t, host, Message{Type: "bots", DisabledBots: &all, Round: 1})
+	sendMsg(t, host, Message{Type: "loaded", Round: 1})
+	p := checkRoom(t, host, "playing", 1, 1)
+	if p.DisabledBots == nil || *p.DisabledBots != partial || p.Roster[0].position() != 5 {
+		t.Fatal("team or bot settings changed after start")
+	}
+}
+
 func TestLoadoutRoster(t *testing.T) {
 	s := testHost(t)
 	host, guest := testClient(t, s, false), testClient(t, s, true)
@@ -301,7 +359,7 @@ func TestMatchProtocol(t *testing.T) {
 	}
 	for _, bad := range []Message{
 		{Type: "vote", Round: 0, Map: 2, Mode: 1},
-		{Type: "vote", Round: 1, Map: 4, Mode: 0},
+		{Type: "vote", Round: 1, Map: mapCount, Mode: 0},
 		{Type: "vote", Round: 1, Map: 0, Mode: 2},
 		{Type: "vote", Round: 1, Map: -2, Mode: 1},
 		{Type: "vote", Round: 1, Map: 0, Mode: -2},
@@ -314,7 +372,7 @@ func TestMatchProtocol(t *testing.T) {
 	sendMsg(t, host, Message{Type: "vote", Round: 1, Map: 1, Mode: -1})
 	for _, c := range []*websocket.Conn{host, g} {
 		v := checkRoom(t, c, "results", 1, 2).Vote
-		if v.Ready != 0 || v.Maps != [4]int{0, 1, 0, 0} || v.Modes != [2]int{} || v.Mode != -1 || (c == host && v.Map != 1) || (c == g && v.Map != -1) {
+		if v.Ready != 0 || v.Maps != [mapCount]int{0, 1, 0, 0} || v.Modes != [2]int{} || v.Mode != -1 || (c == host && v.Map != 1) || (c == g && v.Map != -1) {
 			t.Fatalf("incorrect partial vote %+v", v)
 		}
 	}
@@ -323,7 +381,7 @@ func TestMatchProtocol(t *testing.T) {
 	sendMsg(t, host, Message{Type: "vote", Round: 1, Map: 3, Mode: 0})
 	for _, c := range []*websocket.Conn{host, g} {
 		v := checkRoom(t, c, "results", 1, 2).Vote
-		if v.Ready != 1 || v.Maps != [4]int{0, 0, 0, 1} || v.Modes != [2]int{1, 0} {
+		if v.Ready != 1 || v.Maps != [mapCount]int{0, 0, 0, 1} || v.Modes != [2]int{1, 0} {
 			t.Fatalf("incorrect revised vote %+v", v)
 		}
 	}
@@ -343,7 +401,7 @@ func TestMatchProtocol(t *testing.T) {
 	checkRoom(t, host, "playing", 2, 1)
 	sendMsg(t, host, Message{Type: "finish", Round: 2, Data: state})
 	fresh := checkRoom(t, host, "results", 2, 1).Vote
-	if fresh.Ready != 0 || fresh.Maps != [4]int{} || fresh.Modes != [2]int{} || fresh.Map != -1 || fresh.Mode != -1 {
+	if fresh.Ready != 0 || fresh.Maps != [mapCount]int{} || fresh.Modes != [2]int{} || fresh.Map != -1 || fresh.Mode != -1 {
 		t.Fatalf("old votes survived %+v", fresh)
 	}
 	sendMsg(t, host, Message{Type: "vote", Round: 1, Map: 2, Mode: 0})
@@ -356,7 +414,7 @@ func TestMatchProtocol(t *testing.T) {
 func TestVoteRoster(t *testing.T) {
 	s := testHost(t)
 	host, g, other := testClient(t, s, false), testClient(t, s, true), testClient(t, s, true)
-	for _, id := range []int{-1, 4} {
+	for _, id := range []int{-1, mapCount} {
 		sendMsg(t, host, Message{Type: "create", Name: "Host", Room: "Ring", Map: id})
 		readMsg(t, host, "error")
 	}
@@ -395,7 +453,7 @@ func TestVoteRoster(t *testing.T) {
 	other.Close()
 	for _, c := range all[:2] {
 		v := checkRoom(t, c, "results", 1, 2).Vote
-		if v.Ready != 1 || v.Maps != [4]int{0, 0, 1, 0} || v.Modes != [2]int{1, 0} {
+		if v.Ready != 1 || v.Maps != [mapCount]int{0, 0, 1, 0} || v.Modes != [2]int{1, 0} {
 			t.Fatalf("departed ballot survived %+v", v)
 		}
 	}
@@ -423,7 +481,7 @@ func TestVoteDeadline(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// Exercise the real asynchronous callback on a shortened clock.
 			// No network traffic or browser clock is needed to advance the room.
-			r := &room{Listing: Listing{ID: "test", Map: 3, Mode: 1}, round: 1}
+			r := &room{Listing: Listing{ID: "test", Map: mapCount - 1, Mode: 1}, round: 1}
 			h := &Hub{rooms: map[string]*room{r.ID: r}}
 			for i := 0; i <= len(tc.votes); i++ {
 				r.members[i] = &peer{Player: Player{ID: i, Loaded: true}, room: r, queue: make(chan []byte, 4)}
@@ -528,8 +586,13 @@ func TestConcurrentCapacity(t *testing.T) {
 		t.Fatal("vacant seat not reused")
 	}
 	checkRoom(t, host, "waiting", 0, 10)
+	// Switching to a full team must not evict anyone or reshuffle the teams.
+	bravo := 1
+	sendMsg(t, host, Message{Type: "team", Team: &bravo})
 	sendMsg(t, host, Message{Type: "start"})
-	checkRoom(t, host, "loading", 1, 10)
+	if got := checkRoom(t, host, "loading", 1, 10); got.Roster[0].position() != 0 {
+		t.Fatal("host moved onto a full team")
+	}
 	checkRoom(t, spare, "loading", 1, 10)
 	for id, c := range seats {
 		if id != 5 {

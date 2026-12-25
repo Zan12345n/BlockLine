@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import {buildPort} from './port.js'
-import {prep,dist,kits,KNIFE,RESPAWN} from './sim.js'
+import {prep,dist,kits,KNIFE,RESPAWN,GRENADE_FUSE} from './sim.js'
 import {createMatch} from './arena.js'
 
 const map=prep(buildPort(new THREE.Scene()))
@@ -169,7 +169,7 @@ function lobby(n=10,mode=0,varied=false){
  assert.equal(h.projectiles[0].owner,5)
  assert(watch.apply(transport(host.snapshot())))
  assert.equal(watch.game.projectiles[0].owner,watch.game.fromServer(5).id)
- for(let i=0;i<49;i++)exchange()
+ for(let i=0;i<GRENADE_FUSE*20;i++)exchange()
  assert.equal(user.tossCount,1)
  assert.equal(h.projectiles.length,0)
  assert.equal(g.projectiles.length,0)
@@ -200,6 +200,105 @@ function lobby(n=10,mode=0,varied=false){
  assert.equal(g.killfeed[0].b.name,h.me.name)
  assert.equal(events[5].filter(([e])=>e==='blast').length,2)
  assert.equal(events[5].filter(([e])=>e==='hit').length,1)
+}
+{
+ // A press and release between two input packets uses the full fuse.
+ const {host,guest,g,h}=lobby()
+ assert(g.prime())
+ assert(g.toss())
+ assert(host.receive(5,guest.input()))
+ assert(host.receive(5,guest.input()))
+ assert.equal(h.projectiles.length,1)
+ assert.equal(h.projectiles[0].t,GRENADE_FUSE)
+}
+{
+ const {host,guest,g,h,exchange}=lobby()
+ const user=h.people.get(5).user
+ const ammo=--user.ammo[0]
+ user.reload()
+ const before=host.snapshot()
+ assert(g.prime())
+ guest.input() // Drop the initial press.
+ for(let i=0;i<36;i++)guest.step(dt,idle)
+ assert(guest.apply(before))
+ assert(g.fuse>0 && g.fuse<GRENADE_FUSE && !g.load && !g.grenades)
+ const invalid=guest.input()
+ invalid.keys[5]|=128 // A grenade can't be held and released simultaneously.
+ assert(!host.receive(5,invalid))
+ for(let i=0;i<30;i++)exchange({fire:true})
+ assert(Math.abs(user.fuse-(GRENADE_FUSE-1.5))<.001,'guest clock changed authoritative fuse')
+ assert(Math.abs(g.fuse-user.fuse)<.001)
+ assert.equal(user.ammo[0],ammo,'fired or completed a reload while holding a grenade')
+ assert.equal(h.projectiles.length,0)
+ const held=host.snapshot()
+ for(const [index,value] of [[4,1],[5,1],[14,-1],[14,GRENADE_FUSE+1]]){
+  const bad=transport(held)
+  bad.players[5][index]=value
+  assert(!guest.apply(bad))
+ }
+ assert(g.toss())
+ guest.input() // Drop the initial release.
+ assert(guest.apply(held))
+ assert(!g.fuse && !g.grenades,'stale hold rearmed a released grenade')
+ exchange()
+ exchange()
+ assert.equal(h.projectiles.length,1)
+ assert(Math.abs(h.projectiles[0].t-(GRENADE_FUSE-1.6))<.001)
+}
+{
+ // The replica may count down without updates, never deal damage. The
+ // host's fuse continues even if the player sends no further inputs.
+ const {host,guest,g,h,events}=lobby()
+ assert(g.prime())
+ assert(host.receive(5,guest.input()))
+ for(let i=0;i<GRENADE_FUSE*120+2;i++)guest.step(dt,idle)
+ assert.equal(g.me.hp,100)
+ assert(g.fuse>0 && !g.blasts.length)
+ for(let i=0;i<GRENADE_FUSE*120+2;i++)host.step(dt,idle)
+ assert(guest.apply(transport(host.snapshot())))
+ assert.deepEqual([g.me.hp,g.me.deaths,g.me.kills,g.xp,g.fuse],[0,1,0,0,0])
+ assert.equal(g.killer,'Your grenade')
+ assert.deepEqual(h.score,[0,0])
+ assert(!events[5].some(([name])=>name==='hit'||name==='kill'))
+ assert.equal(events[5].filter(([name])=>name==='blast').length,1)
+}
+{
+ // A single blast can take out both the enemy and the thrower. The
+ // resulting XP and elimination caption belong only to the enemy hit.
+ const {host,guest,g,h}=lobby()
+ assert(g.toss())
+ assert(host.receive(5,guest.input()))
+ const p=h.actors[5]
+ Object.assign(h.me,{x:p.x,z:p.z,protect:0})
+ Object.assign(h.projectiles[0],{vx:0,vy:0,vz:0,t:.001})
+ host.step(dt,idle)
+ assert(guest.apply(host.snapshot()))
+ assert.deepEqual([g.me.deaths,g.me.kills,g.xp],[1,1,100])
+ assert.equal(g.alerts[0].caption,'ELIMINATED  PLAYER0')
+}
+{
+ // A killed player drops a live grenade. All ten drops can still be in
+ // flight when the next life starts and everyone throws again.
+ const {host,guest,h,g}=lobby()
+ const users=[h,...Array.from(h.people.values(),p=>p.user)]
+ for(const u of users)assert(u.prime())
+ for(let i=0;i<30;i++)host.step(dt,idle)
+ assert(guest.apply(host.snapshot()))
+ assert.equal(g.fuse,GRENADE_FUSE-.25)
+ assert(h.actors[5].cooking&&g.fromServer(0).cooking,'Held grenades missing from other players')
+ const stale=guest.input()
+ for(const u of users)h.damage(u.me,h.actors[(u.me.id+5)%10],110)
+ assert.equal(h.projectiles.length,10)
+ for(const p of h.projectiles)assert(Math.abs(p.t-(GRENADE_FUSE-.25))<.001)
+ assert(guest.apply(host.snapshot()))
+ assert.equal(g.fuse,0)
+ for(let i=0;i<RESPAWN*120+2;i++)host.step(dt,idle)
+ assert(!host.receive(5,stale),'old prime used a new life')
+ for(const u of users)assert(u.toss())
+ assert.equal(h.projectiles.length,20)
+ assert(guest.apply(transport(host.snapshot())))
+ assert.equal(new Set(g.projectiles.map(p=>p.id)).size,20)
+ assert(!h.actors[5].cooking&&!g.fromServer(0).cooking,'Grenade pose persisted into the next life')
 }
 {
  const {host,guest,g,h,exchange,events,match}=lobby()

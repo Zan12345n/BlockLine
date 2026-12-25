@@ -1,4 +1,5 @@
 import {makeNetwork,levelNames,levelHints,difficultyPicker} from './network.js'
+import {noBots,soloSize,teamEditor} from './teams.js'
 import {createMatch} from './arena.js'
 import {icon} from './icons.js'
 import {Bindings} from './bindings.js'
@@ -12,11 +13,11 @@ import {Session,clamp,kits,modes,dist,healDelay,healRate,KNIFE,RESPAWN} from './
 import {clock} from './hud.js'
 import {maps,mapName,pickMap} from './map-info.js'
 import {resultsHTML,startVoting} from './voting.js'
-const pref={map:0,mode:0,level:1,slot:0,secondary:4,xp:0,sens:50,vol:68,fov:73,shake:1,mouse:2,fast:0,stats:0}
+const pref={team:0,disabledBots:0,map:0,mode:0,level:1,slot:0,secondary:4,xp:0,sens:50,vol:68,fov:73,shake:1,mouse:2,fast:0,stats:0}
 const storeKey='blockline-v1'
 try{
  const old=JSON.parse(localStorage.getItem(storeKey)||'{}')
- for(const [k,max] of Object.entries({map:maps.length-1,mode:1,level:levelNames.length-1,slot:3,secondary:6,xp:1e10,sens:100,vol:100,fov:100,shake:1,mouse:2,fast:1,stats:1})){
+ for(const [k,max] of Object.entries({team:1,disabledBots:noBots,map:maps.length-1,mode:1,level:levelNames.length-1,slot:3,secondary:6,xp:1e10,sens:100,vol:100,fov:100,shake:1,mouse:2,fast:1,stats:1})){
   if(Number.isInteger(old[k])&&old[k]>=0&&old[k]<=max)pref[k]=old[k]
  }
  if(pref.secondary<4)pref.secondary=4
@@ -44,7 +45,7 @@ function refresh(){
  el('progress').style.width=xp/10+'%'
  el('homeMap').textContent=mapName(pref.map)
  el('match').querySelector('.thumb').className='thumb tile'+pref.map
- el('gameType').innerHTML=modes[pref.mode]+' <b>•</b> 5v5'
+ el('gameType').innerHTML=modes[pref.mode]+' <b>•</b> '+soloSize(pref)
  audio.volume(pref.vol/100)
  setIcon('sound',pref.vol?'sound':'mute')
  el('sound').title=pref.vol?'Mute sound':'Enable sound'
@@ -114,7 +115,7 @@ function gearPicker(){
  const extra='<div class="extraGear"><span>'+icon('knife')+'Knife <b>+20% speed</b></span><span>'+icon('grenade')+'Grenade <b>1 per life</b></span></div>'
  return '<div class="gearGroups">'+group('Primary',controls.labels.primary,[0,1,2,3])+group('Secondary',controls.labels.secondary,[4,5,6],extra)+'</div>'
 }
-const help=['Get 35 team eliminations or lead when time runs out. You play with four bots against five.','Hold the marked zone to score one point per second. It moves every 30 seconds. First to 100 wins.']
+const help=['Get 35 team eliminations or lead when time runs out.','Hold the marked zone to score one point per second. It moves every 30 seconds. First to 100 wins.']
 const mouseHints=['Uses your usual mouse settings.','Requests raw mouse movement without acceleration.','Uses raw input when available and filters sudden mouse jumps.']
 function setting(key,label,choices){
  return '<div class="settingChoice" role="group" aria-label="'+label+'"><div>'+label+'</div>'+options(key,choices)+'</div>'
@@ -122,6 +123,15 @@ function setting(key,label,choices){
 function panelStyle(name=''){
  stopRebind?.();stopRebind=null
  panel.className=name;panel.onkeydown=null
+}
+function soloTeams(){
+ const update=change=>{
+  Object.assign(pref,change)
+  save();refresh();soloTeams()
+ }
+ const roster=[{id:0,seat:pref.team*5}]
+ teamEditor(el('lineup'),{roster,self:0,disabledBots:pref.disabledBots},
+  team=>update({team}),disabledBots=>update({disabledBots}))
 }
 function modal(id){
  panelStyle()
@@ -133,7 +143,9 @@ function modal(id){
  if(id==='match'){
   title='Match settings'
   panelStyle('setup')
-  body='<h3>Map</h3>'+pickMap(pref.map,'solo')+'<h3>Game mode</h3>'+options('mode',modes)+'<p id="helpText">'+help[pref.mode]+'</p>'+difficultyPicker(options('level',levelNames),pref.level)
+  body='<div class="matchLayout"><div><h3>Map</h3>'+pickMap(pref.map,'solo')+
+   '<h3>Game mode</h3>'+options('mode',modes)+'<p id="helpText">'+help[pref.mode]+'</p></div>'+
+   '<div><div id="lineup"></div>'+difficultyPicker(options('level',levelNames),pref.level)+'</div></div>'
  }else if(id==='controls'){
   panelStyle('controls')
   body=controlsHTML(healDelay,healRate)
@@ -158,7 +170,7 @@ function modal(id){
   title='End match?';body='<p>Your XP will be saved. You’ll return to the main menu.</p>'
   if(multi){
    title=net.host()?'Close lobby?':'Leave match?'
-   body=net.host()?'<p>Everyone will return to the main menu. Your XP will be saved.</p>':'<p>A bot will take your place. Your XP will be saved.</p>'
+   body=net.host()?'<p>Everyone will return to the main menu. Your XP will be saved.</p>':'<p>The match will continue. Your XP will be saved.</p>'
   }
   buttons=action('quit',multi?(net.host()?'Close lobby':'Leave match'):'End match',true)+action('done','Keep playing')
  }else if(id==='result'){
@@ -199,6 +211,7 @@ function modal(id){
  for(const [key,fn] of Object.entries({close:back,done:back,resume,showControls:()=>modal('controls'),settingsKeys:()=>modal('controls'),showSettings:()=>modal('settings'),leave:()=>modal('leave'),quit:lobby})){
   if(el(key))el(key).onclick=fn
  }
+ if(id==='match')soloTeams()
  if(id==='exit')el('exitNow').onclick=()=>{save();desktop.quit()}
  if(id==='controls')stopRebind=editBindings(panel,controls,refreshKeys)
  if(id==='result')ballot=startVoting(panel,game,multi?net:null,launch)
@@ -305,6 +318,9 @@ function lobby(keep=false){
 }
 function pause(){
  if(!play()||activeDialog==='loadout')return
+ // Clearing the bindings also releases an armed grenade. A key-up while
+ // the menu has focus must not leave the fuse running in the player's hand.
+ if(game.fuse)releaseGrenade()
  el('deathKit').hidden=true
  stage='paused';cancelAnimationFrame(frame);audio.stop();resetInputs();release();hud.style.cursor='default';modal('paused')
 }
@@ -404,10 +420,10 @@ function cycle(direction=1){
  const order=[game.primary,game.secondary,KNIFE]
  equip(order[(order.indexOf(game.slot)+direction+3)%3])
 }
-function throwGrenade(){
- if(!play()||!game.me.hp)return
+function releaseGrenade(){
+ if(!play()||!game.fuse)return
  mouse.apply(game)
- if(!game.toss())notice('Grenade used · Restocks on respawn')
+ game.toss()
 }
 function fire(){
  if(!play()||!game.me.hp)return
@@ -422,7 +438,9 @@ function pressControl(code){
  switch(action){
   case 'crouch':slide();break
   case 'jump':jump();break
-  case 'grenade':throwGrenade();break
+  case 'grenade':
+   if(!game.prime())notice('Grenade used · Restocks on respawn')
+   break
   case 'reload':game.reload();break
   case 'fire':fire();break
   case 'aim':if(game.slot!==KNIFE)inp.aim=true;break
@@ -436,6 +454,7 @@ function pressControl(code){
 function releaseControl(code){
  controls.release(code)
  const action=controls.action(code)
+ if(action==='grenade'&&!controls.down('grenade'))releaseGrenade()
  if(action==='fire'&&!controls.down('fire'))inp.fire=false
  if(action==='aim'&&!controls.down('aim'))inp.aim=false
 }
@@ -529,7 +548,7 @@ const net=makeNetwork({
    if(!net.connected||stage!=='loading')return
    try{
     prepareDisplay(room.map)
-    multi=createMatch(screenFX.map,{...pref,mode:room.mode,level:room.level},effects,msg.roster,msg.self)
+    multi=createMatch(screenFX.map,{mode:room.mode,level:room.level,disabledBots:msg.disabledBots??0},effects,msg.roster,msg.self)
     game=multi.game
     resetInputs();screenFX.reset(game.slot);screenFX.draw(game,.016,inp)
     ready()

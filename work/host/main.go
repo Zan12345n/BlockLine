@@ -33,7 +33,9 @@ var page []byte
 
 const (
 	maxBotLevel = 3 // Casual, Standard, Veteran, Elite
-	mapCount    = 4
+	teamSize    = 5
+	seatCount   = 2 * teamSize
+	mapCount    = 7
 	modeCount   = 2
 	voteWindow  = time.Minute
 )
@@ -50,12 +52,22 @@ type Listing struct {
 	Address string `json:"address"`
 }
 type Player struct {
+	// ID owns the connection, host privileges and ballot. Only Seat moves.
 	ID        int    `json:"id"`
+	Seat      *int   `json:"seat,omitempty"`
 	Name      string `json:"name"`
 	Slot      int    `json:"slot"`
 	Secondary int    `json:"secondary"`
 	Loaded    bool   `json:"loaded"`
 }
+
+func (p Player) position() int {
+	if p.Seat == nil { // Rooms on older hosts used IDs as seat numbers.
+		return p.ID
+	}
+	return *p.Seat
+}
+
 type peer struct {
 	Player
 	conn     *websocket.Conn
@@ -69,13 +81,14 @@ type peer struct {
 }
 type room struct {
 	Listing
-	members  [10]*peer
-	round    int
-	since    time.Time
-	share    *share
-	ballots  [10]ballot
-	deadline time.Time
-	timer    *time.Timer
+	members      [seatCount]*peer
+	disabledBots int // One bit per physical seat, even while occupied by a human.
+	round        int
+	since        time.Time
+	share        *share
+	ballots      [seatCount]ballot
+	deadline     time.Time
+	timer        *time.Timer
 }
 
 type ballot struct {
@@ -104,27 +117,55 @@ type Hub struct {
 	codeSockets           int
 }
 type Message struct {
-	Type      string          `json:"type"`
-	Internet  bool            `json:"internet"`
-	Direct    bool            `json:"direct,omitempty"`
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Room      string          `json:"room"`
-	Map       int             `json:"map"`
-	Mode      int             `json:"mode"`
-	Level     int             `json:"level"`
-	Slot      int             `json:"slot"`
-	Secondary int             `json:"secondary,omitempty"`
-	Round     int             `json:"round"`
-	Data      json.RawMessage `json:"data"`
+	Type         string          `json:"type"`
+	Internet     bool            `json:"internet"`
+	Direct       bool            `json:"direct,omitempty"`
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	Room         string          `json:"room"`
+	Map          int             `json:"map"`
+	Mode         int             `json:"mode"`
+	Level        int             `json:"level"`
+	Slot         int             `json:"slot"`
+	Secondary    int             `json:"secondary,omitempty"`
+	Team         *int            `json:"team,omitempty"`
+	DisabledBots *int            `json:"disabledBots,omitempty"`
+	Round        int             `json:"round"`
+	Data         json.RawMessage `json:"data"`
 }
 
-var seatOrder = []int{0, 5, 1, 6, 2, 7, 3, 8, 4, 9}
+var idOrder = []int{0, 5, 1, 6, 2, 7, 3, 8, 4, 9}
 var callsign = regexp.MustCompile("^[A-Za-z0-9 _-]{1,14}$")
 var roomName = regexp.MustCompile("^[A-Za-z0-9 _-]{1,22}$")
 
 func (m Message) validLoadout() bool {
 	return m.Slot >= 0 && m.Slot <= 3 && m.Secondary >= 4 && m.Secondary <= 6
+}
+
+// Balance new arrivals by human headcount. A requested move never displaces
+// another human. Bots and empty spaces are both available to join.
+func (r *room) freeSeat(request *int) *int {
+	var taken [seatCount]bool
+	var count [2]int
+	for _, p := range r.members {
+		if p != nil {
+			seat := p.position()
+			taken[seat] = true
+			count[seat/teamSize]++
+		}
+	}
+	team := 0
+	if request != nil {
+		team = *request
+	} else if count[0] > count[1] {
+		team = 1
+	}
+	for i := team * teamSize; i < (team+1)*teamSize; i++ {
+		if !taken[i] {
+			return &i
+		}
+	}
+	return nil
 }
 
 func encode(x any) []byte { b, _ := json.Marshal(x); return b }
@@ -159,7 +200,7 @@ func (p *peer) write() {
 }
 func (r *room) notify() {
 	var roster []Player
-	for _, i := range seatOrder {
+	for _, i := range idOrder {
 		if who := r.members[i]; who != nil {
 			roster = append(roster, who.Player)
 		}
@@ -171,7 +212,7 @@ func (r *room) notify() {
 	}
 	for i, p := range r.members {
 		if p != nil {
-			packet := map[string]any{"type": "room", "self": i, "room": r.Listing, "roster": roster, "round": r.round}
+			packet := map[string]any{"type": "room", "self": i, "room": r.Listing, "roster": roster, "round": r.round, "disabledBots": r.disabledBots}
 			if r.Phase == "results" {
 				status.ballot = r.ballots[i]
 				packet["vote"] = status
@@ -393,7 +434,7 @@ func (h *Hub) handle(p *peer, m Message) {
 				p.problem("This match has already started.")
 				return
 			}
-			if r.Count >= 10 {
+			if r.Count >= seatCount {
 				p.problem("This lobby is full.")
 				return
 			}
@@ -404,9 +445,9 @@ func (h *Hub) handle(p *peer, m Message) {
 				}
 			}
 		}
-		for _, id := range seatOrder {
+		for _, id := range idOrder {
 			if r.members[id] == nil {
-				p.Player = Player{ID: id, Name: m.Name, Slot: m.Slot, Secondary: m.Secondary}
+				p.Player = Player{ID: id, Seat: r.freeSeat(nil), Name: m.Name, Slot: m.Slot, Secondary: m.Secondary}
 				p.room = r
 				r.members[id] = p
 				r.notify()
@@ -419,6 +460,22 @@ func (h *Hub) handle(p *peer, m Message) {
 		return
 	}
 	switch m.Type {
+	case "team":
+		if r.Phase != "waiting" || m.Team == nil || *m.Team < 0 || *m.Team > 1 || p.position()/teamSize == *m.Team {
+			return
+		}
+		if seat := r.freeSeat(m.Team); seat != nil {
+			p.Seat = seat
+			r.notify()
+		}
+	case "bots":
+		if p.ID != 0 || r.Phase != "waiting" || m.DisabledBots == nil || *m.DisabledBots < 0 || *m.DisabledBots >= 1<<seatCount {
+			return
+		}
+		if r.disabledBots != *m.DisabledBots {
+			r.disabledBots = *m.DisabledBots
+			r.notify()
+		}
 	case "loadout":
 		// In-round changes are validated by the active simulation at death.
 		// Refresh the lobby's copy only between matches for the next start.

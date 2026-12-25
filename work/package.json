@@ -5,7 +5,7 @@
   "main": "main.js",
   "scripts": {
     "build": "node build.cjs",
-    "test": "node mechanics.js && node parkour-check.js && node arena-check.js && node turn-check.js && node bot-match-check.js && node gear-check.js && node maps-check.js && node bindings-check.js && node slide-check.js && node code-check.js"
+    "test": "node mechanics.js && node parkour-check.js && node arena-check.js && node teams-check.js && node turn-check.js && node bot-match-check.js && node gear-check.js && node maps-check.js && node bindings-check.js && node slide-check.js && node code-check.js"
   },
   "keywords": [],
   "author": "",

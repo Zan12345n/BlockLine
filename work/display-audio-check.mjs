@@ -22,6 +22,9 @@ audio.start()
 for(let i=0;i<7;i++)audio.fire(i)
 audio.slash();audio.botSlash(1,.4);audio.blast(8,.8);audio.toss()
 assert.equal(buffers.length,10)
+audio.prime();audio.fuseTick()
+assert.equal(buffers.length,12)
+assert(buffers[10].length>buffers[11].length,'pin pull should outlast a fuse tick')
 for(let i=0;i<buffers.length;i++){
  const data=buffers[i]
  assert(data.length>100)

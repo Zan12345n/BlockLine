@@ -1,6 +1,7 @@
 // Run with node maps-check.js. Add --full to play both modes to completion.
+import {maps} from './map-info.js'
 import assert from 'node:assert/strict'
-import {Scene} from 'three'
+import {Raycaster,Scene,Vector3} from 'three'
 import {inside,dist,R,prep} from './navigation.js'
 
 // Keep map generation and simulated matches independent of test order.
@@ -40,17 +41,37 @@ function checkRoute(map,from,to){
  }
 }
 
+function checkedMap(id,low){
+ const scene=new Scene()
+ const map=buildMap(scene,low,id)
+ // All three frontier layouts have an open perimeter lane. Test the actual
+ // meshes too, since distant scenery can cross the fence without a hitbox.
+ if(id>=4&&id<=6){
+  scene.updateMatrixWorld()
+  const x=map.bounds.x-R,z=map.bounds.z-R
+  for(const s of [-1,1])for(const y of [1.14,1.65]){
+   const origin=new Vector3(s*x,y,s*z)
+   for(const [dir,range] of [[new Vector3(-s,0,0),2*x],[new Vector3(0,0,-s),2*z]]){
+    const hits=new Raycaster(origin,dir,0,range).intersectObjects(scene.children)
+    assert.equal(hits.length,0,map.name+' scenery blocks the perimeter at '+hits[0]?.point.toArray())
+   }
+  }
+ }
+ return map
+}
+
 function checkLayout(id){
- const map=buildMap(new Scene(),false,id)
+ const map=checkedMap(id,false)
  assert.equal(map.id,id)
  assert(map.name&&!names.has(map.name))
  names.add(map.name)
- const alternate=buildMap(new Scene(),true,id)
+ const alternate=checkedMap(id,true)
  for(const field of ['id','name','bounds','edge','walls','zones','patrol','spawns']){
   assert.deepEqual(map[field],alternate[field],map.name+' differs between graphics settings on '+field)
  }
  prep(map)
  assert(map.lanes.length>0,map.name+' has no vault lanes')
+ if(id>=4)assert(map.bounds.x>46&&map.bounds.z>50)
  if(id)assert(map.bounds.x*map.bounds.z>28*31,map.name+' is smaller than Pier 7')
  const g=new Session(map,{mode:1,level:3})
  const home=g.zones[0]
@@ -91,7 +112,7 @@ function checkPackets(map){
  const host=room(0),guest=room(5)
  const snap=host.snapshot(),{x,z}=map.bounds
  // Reject snapshots from a previous arena and positions outside this one.
- assert(!guest.apply({...snap,map:(map.id+1)%4}))
+ assert(!guest.apply({...snap,map:(map.id+1)%maps.length}))
  for(const [field,i,value] of [['clock',4,x+1],['clock',5,-z-1],['actors',0,-x-1],['actors',2,z+1]]){
   const bad=transport(snap)
   const row=field==='clock'?bad.clock:bad.actors[0]
@@ -144,7 +165,7 @@ function play(map,mode){
  return motion
 }
 
-for(let id=0;id<4;id++){
+for(let id=0;id<maps.length;id++){
  const map=checkLayout(id)
  checkPackets(map)
  const motion=new Set([...play(map,0),...play(map,1)])

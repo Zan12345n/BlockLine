@@ -20,8 +20,9 @@ PINS = {
 CACHE = ROOT / "desktop-cache"
 CLIENT = (
     "bindings.js", "controls.js", "controls.css",
-    "main.js", "mouse.js", "icons.js", "network.js", "code-play.js", "arena.js", "navigation.js", "sim.js", "ops.js",
+    "main.js", "teams.js", "mouse.js", "icons.js", "network.js", "code-play.js", "arena.js", "navigation.js", "sim.js", "ops.js",
     "maps.js", "map-info.js", "world.js", "alpine.js", "neon.js", "canyon.js",
+    "frontier.js", "ridge.js", "works.js", "array.js", "ridge.jpg", "works.jpg", "array.jpg",
     "alpine.jpg", "neon.jpg", "canyon.jpg", "voting.js", "votes-live.mjs",
     "port.js", "display.js", "viewmodel.js", "hud.js", "audio.js",
     "art.png", "pier.jpg", "style.css", "shell.html", "build.cjs",
@@ -143,7 +144,7 @@ def archive(scratch, label, licenses, payload):
 def add_source(z):
     z.writestr("Build.txt", BUILD)
     client = list(CLIENT)
-    for check in ("mechanics.js", "parkour-check.js", "arena-check.js", "turn-check.js", "bot-match-check.js", "gear-check.js", "maps-check.js", "bindings-check.js", "slide-check.js", "code-check.js"):
+    for check in ("mechanics.js", "parkour-check.js", "arena-check.js", "teams-check.js", "turn-check.js", "bot-match-check.js", "gear-check.js", "maps-check.js", "bindings-check.js", "slide-check.js", "code-check.js"):
         if (ROOT / check).is_file():
             client.append(check)
     for name in client:
