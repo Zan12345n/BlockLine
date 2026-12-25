@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="frame" x1="0.14" x2="0.9" y1="0" y2="1">
+      <stop stop-color="#64798b"/>
+      <stop offset=".46" stop-color="#23384a"/>
+      <stop offset="1" stop-color="#101b28"/>
+    </linearGradient>
+    <linearGradient id="navy" x1="0.25" x2="0.7" y1="0" y2="1">
+      <stop stop-color="#243546"/>
+      <stop offset="1" stop-color="#081320"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0.45" x2="0.56" y1="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".5" stop-color="#f8fafc"/>
+      <stop offset="1" stop-color="#d8e6f4"/>
+    </linearGradient>
+    <linearGradient id="ember" x1="0.25" x2="0.8" y1="0" y2="1">
+      <stop stop-color="#ff9138"/>
+      <stop offset=".5" stop-color="#ff7026"/>
+      <stop offset="1" stop-color="#ff5314"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="496" height="496" rx="108" fill="url(#frame)"/>
+  <rect x="13" y="13" width="486" height="486" rx="103" fill="url(#navy)"/>
+  <path transform="translate(118 95) skewX(-11) scale(1.15 6.44)" fill="url(#ember)" d="M0 0H26V50H0ZM37 0H63V50H37ZM74 0H100V50H74Z"/>
+  <path transform="translate(250 95) skewX(-11) scale(0.9021 0.97)" fill="url(#ink)" fill-rule="evenodd"
+    d="M0 0H182L236 54V132L204 164L240 200V276L184 332H0Z
+       M78 67H141L158 84V115L142 131H78Z
+       M78 198H145L162 215V248L145 265H78Z"/>
+</svg>

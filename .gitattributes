@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+# Preserve upstream license text verbatim.
+work/online/Cloudflared-notices.txt -text -whitespace

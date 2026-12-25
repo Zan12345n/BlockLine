@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap10 rescap">
+  <Identity Name="" Publisher="" Version="1.11.1.0" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName/>
+    <PublisherDisplayName/>
+    <Description>Play a five-on-five shooter solo or host matches with friends.</Description>
+    <Logo>Assets\Logo50.png</Logo>
+  </Properties>
+  <Resources><Resource Language="en-US"/></Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>
+  <Applications>
+    <Application Id="Blockline" Executable="Blockline.exe"
+                 uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">
+      <uap:VisualElements DisplayName="" Description="Play solo, join friends or host a match."
+                          Square150x150Logo="Assets\Logo150.png"
+                          Square44x44Logo="Assets\Logo44.png" BackgroundColor="#101820"/>
+    </Application>
+  </Applications>
+</Package>

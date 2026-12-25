@@ -1,0 +1,22 @@
+{
+  "name": "blockline",
+  "version": "1.11.1",
+  "description": "Blockline game and self-hosted multiplayer",
+  "main": "main.js",
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "node mechanics.js && node parkour-check.js && node arena-check.js && node turn-check.js && node bot-match-check.js && node gear-check.js && node maps-check.js && node bindings-check.js && node slide-check.js && node code-check.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@fontsource/anton": "^5.3.1",
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "esbuild": "^0.28.2",
+    "peerjs": "1.5.5",
+    "three": "^0.180.0"
+  }
+}

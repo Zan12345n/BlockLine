@@ -1,0 +1,8 @@
+{
+  "name": "blockline",
+  "productName": "Blockline",
+  "version": "1.11.1",
+  "description": "BLOCKLINE desktop shooter",
+  "main": "main.cjs",
+  "private": true
+}

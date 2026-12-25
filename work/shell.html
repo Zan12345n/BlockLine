@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLOCKLINE • 5v5</title>
+<meta name="theme-color" content="#101820">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ff681f' d='M9 5H30L26 14L29 16L25 27H1Z'/%3E%3Cpath stroke='%23101923' stroke-width='3' d='M15 12H22M12 20H19'/%3E%3C/svg%3E">
+<style>/*STYLE*/</style>
+</head>
+<body>
+<canvas id="world"></canvas><canvas id="hud"></canvas>
+<main id="home">
+<div id="sky"></div><div class="shade"></div>
+<div class="profile"><svg class="badge" viewBox="0 0 64 68" fill="none"><path fill="#101821" fill-opacity=".92" stroke="#ff7427" stroke-width="2.4" d="M32 2L60 15V49L32 65L4 49V15Z"/><path fill="#ff7427" d="M32 9L55 19V46L32 59L9 46V19Z" opacity=".14"/><path fill="white" d="M32 18L50 28V36L32 26L14 36V28Z"/><path fill="#ff761e" d="M32 32L50 42L43 46L32 40L21 46L14 42Z"/></svg>
+<div class="rank"><div><strong id="rankTitle">RECRUIT</strong><span class="lv" id="level">LVL 01</span></div><div class="xp"><i id="progress"></i></div><div id="xpText">0 / 1,000 XP</div></div></div>
+<div class="tools">
+<button id="sound" class="square" title="Toggle sound" aria-label="Toggle sound" data-icon="sound"></button>
+<button id="settings" class="square" title="Settings" aria-label="Settings" data-icon="gear"></button>
+<button id="fullscreen" class="square" title="Fullscreen" aria-label="Toggle fullscreen" data-icon="full"></button>
+</div>
+<section class="mainmenu">
+<h1 aria-label="Blockline"><span>BLOCK<b>LINE</b></span></h1>
+<nav>
+<button class="navbtn primary" id="find"><span data-icon="people"></span>Find Lobby<i class="speeds"></i><span class="arrow" data-icon="double"></span></button>
+<button class="navbtn" id="host"><span data-icon="add"></span>Host Lobby</button>
+<button class="navbtn" id="deploy"><span data-icon="play"></span>Solo Play</button>
+<div class="gearRow"><button class="navbtn" id="loadout"><span data-icon="gun"></span>Loadout</button>
+<button class="navbtn" id="controls"><span data-icon="pad"></span>Controls</button></div>
+</nav>
+</section>
+<div class="version"><i class="stripes"></i> <span id="buildVersion">V1.11.1</span><button hidden id="exitGame"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2V12M6.5 5.7a9 9 0 1 0 11 0" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg> Quit game</button><button hidden id="packages"><span data-icon="save"></span> Get host app</button></div>
+<button id="match" title="Match settings"><div class="thumb"></div><div class="mapinfo"><div><span data-icon="pin"></span><span id="homeMap">Pier 7</span></div><div id="gameType">Team Deathmatch <b>•</b> 5v5</div></div><span class="matchEdit" data-icon="tune"></span></button>
+</main>
+<button id="deathKit" hidden><span data-icon="gun"></span>Loadout <kbd>L</kbd></button>
+<div id="cover" hidden><div id="panel" role="dialog" aria-modal="true"></div></div>
+<div id="wait" hidden><div><i class="stripes"></i> Deploying</div><span id="deployment">Pier 7</span></div>
+<div id="toast" hidden></div>
+<template id="desktopOnly"><main class="desktopOnly"><div>
+<h1 aria-label="Blockline"><span>BLOCK<b>LINE</b></span></h1>
+<h2><i class="stripes"></i> Desktop required</h2>
+<p>Open this link on a computer with a keyboard and mouse to play.</p>
+</div></main></template>
+<script>
+if (navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod|Windows Phone/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+ document.body.replaceChildren(document.getElementById('desktopOnly').content)
+} else {
+ /*SCRIPT*/
+}
+</script>
+<!-- Third-party library and font credits
+/*CREDITS*/ -->
+</body></html>
